@@ -896,11 +896,11 @@ function runTeam() {
     let html;
     if (!room) {
       html = `<h1>🎄 Quiz captain</h1><div class="status">Enter the room code shown on the big screen</div>
-        <div class="guess"><input id="rc" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="ABCD" style="text-align:center;letter-spacing:.3em;text-transform:uppercase">
+        <div class="guess"><input id="rc" maxlength="200" autocapitalize="characters" autocomplete="off" placeholder="ABCD" style="text-align:center;letter-spacing:.3em;text-transform:uppercase">
         <button class="primary" data-act="room">Join</button></div>`;
     } else if (connState !== "ok") {
       const msg = {connecting: "Connecting…", lost: "Connection lost — reconnecting…", noroom: `Room <b>${esc(room)}</b> not found. Is the host screen open?`, error: "Connection problem — retrying…", nolib: "Couldn't load the game library. Check your internet.", idle: "Starting…"}[connState] || "Connecting…";
-      html = `<h1>🎄 Quiz captain</h1><div class="status">${msg}</div><div class="foot"><button data-act="changeroom">Change room code</button></div>`;
+      html = `<h1>🎄 Quiz captain</h1><div class="status">${msg}</div><button class="primary" data-act="changeroom" style="font-size:1.2em;padding:.8em;border-radius:14px">Change room code</button>`;
     } else if (!myTeam) {
       html = `<h1>🎄 Pick your team</h1>${kicked ? `<div class="status">Another phone took over your team. Pick again.</div>` : ""}
         <div class="teampick">${teams.map(t => `<button data-act="team" data-team="${t.id}" style="--c:${esc(t.color)}"><span>${esc(t.name)}</span><span>${t.online ? "📱 taken" : ""}</span></button>`).join("")}</div>
@@ -946,7 +946,7 @@ function runTeam() {
   app.addEventListener("click", e => {
     const b = e.target.closest("[data-act]"); if (!b) return; askWake();
     switch (b.dataset.act) {
-      case "room": { const v = document.getElementById("rc").value.trim().toUpperCase(); if (v.length === 4) { room = v; save("eoy_room", room); myTeam = load("eoy_team_" + room); connect(); } break; }
+      case "room": { const raw = document.getElementById("rc").value.trim(); const mm = raw.match(/room=([A-Za-z]{4})/); const v = (mm ? mm[1] : raw).toUpperCase(); if (/^[A-Z]{4}$/.test(v)) { room = v; save("eoy_room", room); myTeam = load("eoy_team_" + room); connect(); } break; }
       case "changeroom": room = ""; save("eoy_room", ""); try { peer && peer.destroy(); } catch {} peer = null; conn = null; connState = "idle"; render(); break;
       case "team": myTeam = b.dataset.team; kicked = false; save("eoy_team_" + room, myTeam); send({t: "claim", team: myTeam}); render(); break;
       case "switch": send({t: "release"}); myTeam = null; save("eoy_team_" + room, null); render(); break;
