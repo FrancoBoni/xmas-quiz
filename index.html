@@ -652,8 +652,7 @@ function runControl() {
         <span class="chip">Sala <b style="color:var(--gold);letter-spacing:.1em">${esc(setup.room)}</b></span>
         <span class="chip"><span class="dot ${bus && bus.count() ? "on" : ""}"></span>${esc(busStatus)}</span>
         ${TEAMS().map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span>${esc(t.name)}</span>`).join("")}
-        <span style="flex:1"></span>
-        <button data-act="projector" class="primary">📽 Ventana de proyector</button>`;
+`;
   }
 
   function renderPlay() {
