@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>End-of-Year Quiz</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{
+  --bg:#0b1220; --bg2:#121b2e; --card:#18233a; --line:#26344f; --text:#eef2f8; --muted:#93a1bb;
+  --gold:#f5c451; --red:#e5484d; --green:#30a46c; --blue:#3e63dd; --ok:#3fbf7f; --bad:#e5484d;
+  --radius:14px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:.6em 1em;background:var(--card);color:var(--text);border:1px solid var(--line)}
+button:hover{filter:brightness(1.15)}
+button:disabled{opacity:.4;cursor:default;filter:none}
+button.primary{background:var(--gold);color:#1b1404;border-color:var(--gold);font-weight:700}
+button.danger{background:#3a1820;border-color:#6b2532;color:#ffb3bd}
+button.small{padding:.3em .6em;font-size:.85em}
+input,select,textarea{font:inherit;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:.5em .6em}
+textarea{resize:vertical}
+label{color:var(--muted);font-size:.85em}
+.muted{color:var(--muted)}
+.row{display:flex;gap:.6em;align-items:center;flex-wrap:wrap}
+.hidden{display:none!important}
+.chip{display:inline-flex;align-items:center;gap:.45em;padding:.35em .8em;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:600}
+.dot{width:.6em;height:.6em;border-radius:50%;background:#555;display:inline-block}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000c;padding:.7em 1.2em;border-radius:10px;z-index:99;max-width:90vw}
+
+/* ---------------- CONTROL ---------------- */
+body.control{font-size:15px}
+.ctl-top{position:sticky;top:0;z-index:5;background:#0b1220ee;backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:.7em 1.2em;display:flex;gap:1em;align-items:center;flex-wrap:wrap}
+.ctl-top h1{font-size:1.1em;margin:0 1em 0 0}
+.tabs button.active{background:var(--gold);color:#1b1404;border-color:var(--gold)}
+.ctl-main{padding:1.2em;max-width:1300px;margin:0 auto}
+.grid2{display:grid;grid-template-columns:1.4fr 1fr;gap:1.2em}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);padding:1em}
+.card h3{margin:.1em 0 .7em;font-size:1em;color:var(--gold)}
+.qcard{display:grid;grid-template-columns:200px 1fr 1fr;gap:1em;align-items:start}
+@media (max-width:1000px){.qcard{grid-template-columns:1fr}}
+.qcard + .qcard{margin-top:1em}
+.qhead{grid-column:1/-1;display:flex;gap:.6em;align-items:center;flex-wrap:wrap}
+.qhead .num{font-weight:800;font-size:1.2em;color:var(--gold);min-width:2.2em}
+.field{display:flex;flex-direction:column;gap:.25em;margin-bottom:.6em}
+.thumb{position:relative;width:200px;max-width:100%;border-radius:10px;overflow:hidden;background:#000;cursor:crosshair}
+.thumb img{display:block;width:100%}
+.thumb .focus{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:2px solid var(--gold);border-radius:50%;box-shadow:0 0 0 2px #000a;pointer-events:none}
+.preview-wrap{background:#000;border-radius:10px;overflow:hidden;display:inline-block}
+.test-res{font-weight:700}
+.test-res.ok{color:var(--ok)} .test-res.bad{color:var(--bad)}
+.log{max-height:420px;overflow:auto;display:flex;flex-direction:column;gap:.35em}
+.log .g{display:flex;gap:.6em;align-items:center;padding:.4em .6em;border-radius:8px;background:var(--card)}
+.log .g.ok{outline:2px solid var(--ok)}
+.log .g .t{color:var(--muted);font-variant-numeric:tabular-nums;width:3.6em}
+.log .g .tx{flex:1;word-break:break-word}
+.bigq{font-size:1.4em;font-weight:800}
+.answer-box{background:#1d2a16;border:1px solid #3c5a2a;border-radius:10px;padding:.5em .8em;color:#cfe9b8}
+.levels{display:flex;gap:.3em}
+.levels span{width:1.6em;height:.5em;border-radius:4px;background:var(--line)}
+.levels span.on{background:var(--gold)}
+.score-row{display:flex;align-items:center;gap:.5em;margin:.35em 0}
+.score-row .nm{flex:1;font-weight:700}
+.score-row .sc{font-size:1.3em;font-weight:800;width:3em;text-align:right;font-variant-numeric:tabular-nums}
+.btnbar{display:flex;flex-wrap:wrap;gap:.5em;margin:.8em 0}
+
+/* ---------------- PROJECTOR ---------------- */
+body.projector{overflow:hidden;height:100vh;background:radial-gradient(ellipse at 50% 0%,#1a2f4a 0%,#0b1220 60%,#070b14 100%)}
+.pj{position:relative;height:100vh;display:flex;flex-direction:column;padding:2.5vh 3vw;gap:2vh;z-index:1}
+.pj-head{display:flex;justify-content:space-between;align-items:center;font-size:2.6vh;font-weight:700;color:var(--muted)}
+.pj-head .badge{color:var(--text);background:#ffffff12;border:1px solid #ffffff22;padding:.3em .9em;border-radius:999px}
+.pj-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+.pj-foot{display:flex;justify-content:center;gap:2vw}
+.tchip{display:flex;align-items:center;gap:.7em;padding:.5em 1.2em;border-radius:999px;background:#ffffff0d;border:2px solid var(--c);font-size:2.6vh;font-weight:800}
+.tchip .sc{background:var(--c);color:#fff;border-radius:999px;padding:.05em .6em;min-width:2.2em;text-align:center}
+.tchip.shake{animation:shake .5s}
+@keyframes shake{0%,100%{transform:none}20%{transform:translateX(-10px)}40%{transform:translateX(10px)}60%{transform:translateX(-7px)}80%{transform:translateX(7px)}}
+.tchip .x{color:var(--bad);font-weight:900;display:none}
+.tchip.shake .x{display:inline}
+.reveal-box{border-radius:18px;overflow:hidden;box-shadow:0 20px 60px #000a,0 0 0 2px #ffffff18;background:#0d1424;line-height:0}
+.big-title{font-size:9vh;font-weight:900;letter-spacing:-.02em;text-align:center;margin:0;line-height:1.05}
+.sub{font-size:3vh;color:var(--muted);text-align:center}
+.lvl-dots{display:flex;gap:.8vw;justify-content:center;align-items:center;font-size:2.6vh;font-weight:700}
+.lvl-dots i{width:3.2vw;height:1.1vh;border-radius:9px;background:#ffffff1c;display:inline-block}
+.lvl-dots i.on{background:var(--gold);box-shadow:0 0 10px #f5c45188}
+.banner{position:absolute;left:50%;bottom:4vh;transform:translateX(-50%);text-align:center;padding:2vh 4vw;border-radius:22px;background:#0b1220ee;border:3px solid var(--c,var(--gold));box-shadow:0 20px 60px #000c;animation:pop .45s cubic-bezier(.2,1.6,.4,1);min-width:40vw}
+.banner .who{font-size:4vh;font-weight:900;color:var(--c,var(--gold))}
+.banner .ans{font-size:6.5vh;font-weight:900;line-height:1.1;margin-top:.2em}
+@keyframes pop{from{transform:translateX(-50%) scale(.6);opacity:0}to{transform:translateX(-50%) scale(1);opacity:1}}
+.song-vis{display:flex;flex-direction:column;align-items:center;gap:3vh}
+.eq{display:flex;gap:1vw;align-items:flex-end;height:30vh}
+.eq b{width:3vw;background:linear-gradient(var(--gold),#e08a2c);border-radius:8px;height:12%;transition:height .3s}
+.eq.playing b{animation:eq 0.9s ease-in-out infinite alternate}
+.eq.playing b:nth-child(2n){animation-duration:.7s}.eq.playing b:nth-child(3n){animation-duration:1.1s}.eq.playing b:nth-child(5n){animation-duration:.55s}
+@keyframes eq{from{height:12%}to{height:100%}}
+.lobby{display:grid;grid-template-columns:1fr auto;gap:5vw;align-items:center}
+.qrbox{background:#fff;padding:2vh;border-radius:18px}
+.qrbox img,.qrbox canvas{width:34vh!important;height:34vh!important;display:block}
+.roomcode{font-size:12vh;font-weight:900;letter-spacing:.15em;color:var(--gold);text-align:center;line-height:1}
+.rank{width:min(80vw,1100px);display:flex;flex-direction:column;gap:2vh}
+.rank .r{display:grid;grid-template-columns:6vh 1fr auto;gap:2vw;align-items:center;font-size:4.5vh;font-weight:800}
+.rank .pos{font-size:5vh;text-align:center}
+.rank .bar{height:7vh;border-radius:12px;background:var(--c);display:flex;align-items:center;padding:0 1.2em;min-width:fit-content;transition:width .8s cubic-bezier(.2,.9,.3,1);white-space:nowrap}
+.rank .pts{font-variant-numeric:tabular-nums;min-width:4ch;text-align:right}
+.rank .delta{font-size:3vh;color:var(--ok);margin-left:.5em}
+.podium{display:flex;align-items:flex-end;gap:2vw}
+.podium .p{display:flex;flex-direction:column;align-items:center;gap:1vh;width:20vw}
+.podium .blk{width:100%;background:var(--c);border-radius:14px 14px 0 0;display:flex;align-items:flex-start;justify-content:center;font-size:8vh;font-weight:900;padding-top:1vh}
+.podium .nm{font-size:4vh;font-weight:900;text-align:center}
+.podium .sc{font-size:3vh;color:var(--muted)}
+.snow{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.snow i{position:absolute;top:-2vh;width:6px;height:6px;border-radius:50%;background:#fff;opacity:.35;animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(105vh) translateX(4vw)}}
+.pj-hint{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:3vh;color:var(--muted)}
+
+/* ---------------- TEAM PHONE ---------------- */
+body.team{min-height:100vh;min-height:100dvh}
+.tm{max-width:520px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px 24px;display:flex;flex-direction:column;gap:16px;min-height:100dvh}
+.tm h1{font-size:1.6em;margin:.3em 0 0;text-align:center}
+.tm .bar{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-radius:14px;background:var(--c,var(--card));color:#fff;font-weight:800;font-size:1.15em}
+.tm .status{background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:20px;text-align:center;font-size:1.2em;line-height:1.4}
+.tm .status .big{font-size:1.6em;font-weight:900;display:block;margin-bottom:.2em}
+.tm .guess{display:flex;flex-direction:column;gap:10px}
+.tm .guess input{font-size:1.4em;padding:.7em .8em;border-radius:14px}
+.tm .guess button{font-size:1.4em;padding:.8em;border-radius:14px}
+.tm .fb{text-align:center;font-weight:800;font-size:1.2em;min-height:1.5em}
+.tm .fb.bad{color:var(--bad)} .tm .fb.ok{color:var(--ok)} .tm .fb.warn{color:var(--gold)}
+.teampick{display:flex;flex-direction:column;gap:12px}
+.teampick button{font-size:1.4em;padding:1em;border-radius:16px;background:var(--c);border-color:var(--c);color:#fff;font-weight:800;display:flex;justify-content:space-between}
+.tm .foot{margin-top:auto;text-align:center;font-size:.85em}
+.tm .foot button{background:none;border:0;color:var(--muted);text-decoration:underline}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* =====================================================================
+   END-OF-YEAR QUIZ — one file, three views
+   ?host              -> host control panel (your laptop)
+   ?view=projector    -> projector screen (opened from the host panel)
+   (no params) / ?room=CODE -> captain phone
+   ===================================================================== */
+const PREFIX = "eoyquiz-v1-";
+const LEVELS = 5;
+const P = new URLSearchParams(location.search);
+const MODE = P.has("host") ? "control" : (P.get("view") === "projector" ? "projector" : "team");
+document.body.className = MODE;
+const app = document.getElementById("app");
+
+/* ---------------- helpers ---------------- */
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn(e); } };
+const rid = () => Math.random().toString(36).slice(2, 8);
+const fmt = n => (Math.round(n * 100) / 100).toString();
+function toast(msg, ms = 2600) {
+  const d = document.createElement("div"); d.className = "toast"; d.textContent = msg;
+  document.body.appendChild(d); setTimeout(() => d.remove(), ms);
+}
+function newRoom() { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let s = ""; for (let i = 0; i < 4; i++) s += A[Math.floor(Math.random() * A.length)]; return s; }
+function hashStr(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function seededShuffle(arr, seed) {
+  let a = seed || 1; const rnd = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+  return arr;
+}
+
+/* ---------------- answer matching ---------------- */
+const ARTICLES = new Set(["the","a","an","o","os","as","el","la","los","las","le","les","il","lo","un","una","um","uma"]);
+function norm(s) {
+  s = String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/&/g, " and ").replace(/['’‘`´]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  let w = s.split(" ").filter(Boolean);
+  if (w.length > 1 && ARTICLES.has(w[0])) w = w.slice(1);
+  return w.join("");
+}
+function lev(a, b) {
+  if (a === b) return 0; if (!a.length) return b.length; if (!b.length) return a.length;
+  let prev = Array.from({length: b.length + 1}, (_, i) => i), cur = new Array(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    [prev, cur] = [cur, prev];
+  }
+  return prev[b.length];
+}
+function allowedTypos(len, q) {
+  if (q.tol === "exact") return 0;
+  if (q.tol === "pct") return Math.floor(len * (100 - (+q.pct || 90)) / 100);
+  if (len <= 4) return 0; if (len <= 14) return 1; return Math.round(len * 0.1);
+}
+function matchAnswer(guess, q) {
+  const g = norm(guess); let best = {ok: false, sim: 0, alias: null};
+  if (!g) return best;
+  for (const a of (q.answers || [])) {
+    const n = norm(a); if (!n) continue;
+    const d = lev(g, n), sim = 1 - d / Math.max(g.length, n.length);
+    const ok = d <= allowedTypos(n.length, q);
+    if (ok && (!best.ok || sim > best.sim)) best = {ok, sim, alias: a};
+    else if (!best.ok && sim > best.sim) best = {ok: false, sim, alias: a};
+  }
+  return best;
+}
+
+/* ---------------- IndexedDB (posters & clips live on the host laptop) ---------------- */
+const IDB = (() => {
+  let dbp;
+  const db = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open("eoyquiz", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("media");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction("media", mode); const r = fn(t.objectStore("media")); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }); };
+  return { get: k => tx("readonly", s => s.get(k)), put: (k, v) => tx("readwrite", s => s.put(v, k)), del: k => tx("readwrite", s => s.delete(k)), keys: () => tx("readonly", s => s.getAllKeys()) };
+})();
+
+/* ---------------- progressive reveal renderer ---------------- */
+const REVEAL = {
+  tiles: [.08, .2, .38, .58, .8],
+  zoom: [5, 3.4, 2.3, 1.6, 1.2],
+  pixel: [6, 10, 18, 30, 50],
+  blur: [30, 18, 10, 5, 2.5],
+};
+function drawReveal(cv, img, o, maxW, maxH) {
+  const iw = img.naturalWidth, ih = img.naturalHeight, ar = iw / ih;
+  let w = maxW, h = w / ar; if (h > maxH) { h = maxH; w = h * ar; }
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  cv.style.width = w + "px"; cv.style.height = h + "px"; cv.style.filter = "none";
+  const c = cv.getContext("2d"), W = cv.width, H = cv.height;
+  c.imageSmoothingEnabled = true; c.clearRect(0, 0, W, H);
+  const L = Math.max(1, Math.min(LEVELS, o.level)) - 1;
+  if (o.full || !REVEAL[o.mode]) { c.drawImage(img, 0, 0, W, H); return; }
+  if (o.mode === "tiles") {
+    const cols = 6, rows = 4, n = cols * rows, k = Math.ceil(REVEAL.tiles[L] * n);
+    const order = seededShuffle([...Array(n).keys()], hashStr(o.seed || "x"));
+    const g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#16223a"); g.addColorStop(1, "#0d1424");
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    const tw = W / cols, th = H / rows;
+    for (let i = 0; i < k; i++) { const t = order[i], x = t % cols, y = Math.floor(t / cols); c.drawImage(img, x * iw / cols, y * ih / rows, iw / cols, ih / rows, x * tw, y * th, tw, th); }
+    c.strokeStyle = "rgba(255,255,255,.10)"; c.lineWidth = 2 * dpr;
+    for (let x = 1; x < cols; x++) { c.beginPath(); c.moveTo(x * tw, 0); c.lineTo(x * tw, H); c.stroke(); }
+    for (let y = 1; y < rows; y++) { c.beginPath(); c.moveTo(0, y * th); c.lineTo(W, y * th); c.stroke(); }
+    c.fillStyle = "rgba(245,196,81,.35)"; c.font = `${Math.round(th * .28)}px system-ui`; c.textAlign = "center"; c.textBaseline = "middle";
+    for (let i = k; i < n; i++) { const t = order[i], x = t % cols, y = Math.floor(t / cols); c.fillText("✦", x * tw + tw / 2, y * th + th / 2); }
+  } else if (o.mode === "zoom") {
+    const s = REVEAL.zoom[L], sw = iw / s, sh = ih / s;
+    let sx = (o.fx / 100) * iw - sw / 2, sy = (o.fy / 100) * ih - sh / 2;
+    sx = Math.max(0, Math.min(iw - sw, sx)); sy = Math.max(0, Math.min(ih - sh, sy));
+    c.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+  } else if (o.mode === "pixel") {
+    const nx = REVEAL.pixel[L], ny = Math.max(1, Math.round(nx / ar));
+    const off = document.createElement("canvas"); off.width = nx; off.height = ny;
+    off.getContext("2d").drawImage(img, 0, 0, nx, ny);
+    c.imageSmoothingEnabled = false; c.drawImage(off, 0, 0, W, H);
+  } else if (o.mode === "blur") {
+    c.drawImage(img, 0, 0, W, H);
+    cv.style.filter = `blur(${REVEAL.blur[L] * (w / 800)}px)`;
+  }
+}
+const imgCache = new Map();
+async function getImg(qid) {
+  if (imgCache.has(qid)) return imgCache.get(qid);
+  const b = await IDB.get("img-" + qid); if (!b) return null;
+  const img = new Image(); img.src = URL.createObjectURL(b);
+  try { await img.decode(); } catch { return null; }
+  imgCache.set(qid, img); return img;
+}
+
+/* =====================================================================
+   CONTROL (host laptop)
+   ===================================================================== */
+const DEFAULT_TEAMS = [
+  {id: "A", name: "Team Red", color: "#e5484d"},
+  {id: "B", name: "Team Green", color: "#30a46c"},
+  {id: "C", name: "Team Blue", color: "#3e63dd"},
+];
+const DEFAULT_Q = [
+  {kind: "movie", answers: ["Breaking Bad"], reveal: "tiles"},
+  {kind: "song"}, {kind: "movie"}, {kind: "song"}, {kind: "movie"}, {kind: "song"},
+  {kind: "movie"}, {kind: "song"}, {kind: "movie"}, {kind: "song"},
+  {kind: "song", label: "🎄 Christmas"},
+  {kind: "movie", label: "🎄 Christmas", reveal: "pixel", answers: ["The Grinch", "How the Grinch Stole Christmas", "El Grinch"]},
+];
+function makeQ(d = {}) {
+  return { id: "q" + rid(), kind: d.kind || "movie", label: d.label || "", answers: d.answers || [], tol: "auto", pct: 90,
+    reveal: d.reveal || (d.kind === "song" ? "pixel" : "tiles"), fx: 50, fy: 40, hasImage: false, hasAudio: false, audioStart: 0, clips: [1, 3, 6, 12, 20] };
+}
+function defaultSetup() {
+  return { room: newRoom(), teams: DEFAULT_TEAMS.map(t => ({...t})), points: [10, 8, 6, 4, 2], cooldown: 3, questions: DEFAULT_Q.map(makeQ) };
+}
+function freshPlay() { return { qi: -1, phase: "lobby", level: 1, winner: null, winPts: 0, done: false, history: [], guesses: [], singoff: null, back: null, qStart: 0 }; }
+
+function runControl() {
+  let setup = load("eoy_setup") || defaultSetup();
+  let play = load("eoy_play") || freshPlay();
+  let tab = play.phase === "lobby" && play.qi < 0 ? "setup" : "play";
+  const conns = {};            // teamId -> DataConnection
+  const allConns = new Set();
+  const cool = {};             // teamId -> ms timestamp
+  let peer = null, peerStatus = "starting…";
+  const bc = new BroadcastChannel("eoyquiz");
+  let projWin = null;
+
+  const N = () => setup.questions.length;
+  const curQ = () => setup.questions[play.qi];
+  const team = id => setup.teams.find(t => t.id === id);
+  const joinUrl = () => location.origin + location.pathname + "?room=" + setup.room;
+  function scores() {
+    const s = {}; setup.teams.forEach(t => s[t.id] = 0);
+    play.history.forEach(h => { s[h.team] = (s[h.team] || 0) + h.pts; });
+    return s;
+  }
+  function deltas() {
+    const d = {}; setup.teams.forEach(t => d[t.id] = 0);
+    play.history.filter(h => h.qi === play.qi && h.kind !== "manual").forEach(h => d[h.team] += h.pts);
+    return d;
+  }
+  const saveSetup = () => save("eoy_setup", setup);
+  const savePlay = () => save("eoy_play", play);
+
+  /* ----- networking ----- */
+  function startPeer() {
+    if (typeof Peer === "undefined") { peerStatus = "PeerJS failed to load (no internet?)"; refresh(); return; }
+    if (peer) { try { peer.destroy(); } catch {} }
+    peerStatus = "connecting to relay…"; refresh();
+    peer = new Peer(PREFIX + setup.room, {debug: 1});
+    peer.on("open", () => { peerStatus = "online"; refresh(); });
+    peer.on("connection", c => {
+      c.on("open", () => { allConns.add(c); c.send({t: "hello", teams: teamList()}); refresh(); });
+      c.on("data", d => onMsg(c, d));
+      c.on("close", () => { allConns.delete(c); if (c.team && conns[c.team] === c) delete conns[c.team]; pushAll(); });
+      c.on("error", () => {});
+    });
+    peer.on("disconnected", () => { peerStatus = "reconnecting…"; refresh(); setTimeout(() => { try { peer.reconnect(); } catch {} }, 1500); });
+    peer.on("error", e => {
+      if (e.type === "unavailable-id") { peerStatus = "room code still busy, retrying in 5 s…"; refresh(); setTimeout(startPeer, 5000); }
+      else if (e.type === "network" || e.type === "server-error" || e.type === "socket-error" || e.type === "socket-closed") { peerStatus = "network issue, retrying…"; refresh(); setTimeout(startPeer, 4000); }
+      else { console.warn("peer error", e.type, e); }
+    });
+  }
+  const teamList = () => setup.teams.map(t => ({...t, online: !!conns[t.id]}));
+  function onMsg(c, d) {
+    if (!d || typeof d !== "object") return;
+    if (d.t === "claim" && team(d.team)) {
+      const old = conns[d.team];
+      if (old && old !== c) { try { old.send({t: "kicked"}); } catch {} old.team = null; }
+      if (c.team && c.team !== d.team && conns[c.team] === c) delete conns[c.team];
+      c.team = d.team; conns[d.team] = c; pushAll();
+    } else if (d.t === "release") {
+      if (c.team && conns[c.team] === c) delete conns[c.team]; c.team = null; pushAll();
+    } else if (d.t === "guess" && c.team) {
+      onGuess(c, String(d.text || "").slice(0, 80), d.qi);
+    }
+  }
+  function teamState(tid) {
+    const q = curQ(), w = play.winner && team(play.winner);
+    return { t: "state", phase: play.phase, qi: play.qi, total: N(), kind: q?.kind, label: q?.label || "", level: play.level,
+      open: play.phase === "open", done: play.done, winner: w ? {id: w.id, name: w.name, color: w.color} : null, winPts: play.winPts,
+      answer: play.done && q ? (q.answers[0] || "") : null, score: scores()[tid] || 0,
+      coolMs: Math.max(0, (cool[tid] || 0) - Date.now()), singoff: play.singoff ? play.singoff.teams : null, teams: teamList() };
+  }
+  function onGuess(c, text, qi) {
+    const tid = c.team, now = Date.now();
+    if (play.phase !== "open" || qi !== play.qi) { c.send({t: "result", closed: true}); return; }
+    if (cool[tid] && now < cool[tid]) { c.send({t: "result", cooldown: cool[tid] - now}); return; }
+    const q = curQ(), m = matchAnswer(text, q);
+    play.guesses.unshift({team: tid, text, ok: m.ok, sim: m.sim, at: now - play.qStart, level: play.level});
+    if (m.ok) { win(tid); c.send({t: "result", ok: true}); }
+    else {
+      cool[tid] = now + setup.cooldown * 1000;
+      c.send({t: "result", ok: false, close: m.sim >= .7, cooldown: setup.cooldown * 1000});
+      bc.postMessage({t: "wrong", team: tid});
+      savePlay(); refresh();
+    }
+  }
+
+  /* ----- projector sync ----- */
+  function projState() {
+    const q = curQ(), sc = scores(), dl = deltas();
+    return { t: "state", phase: play.phase, qi: play.qi, total: N(), level: play.level, points: setup.points, done: play.done,
+      q: q ? {id: q.id, kind: q.kind, label: q.label, reveal: q.reveal, fx: q.fx, fy: q.fy, hasImage: q.hasImage, answer: q.answers[0] || "?", clip: q.clips[play.level - 1]} : null,
+      winner: play.winner, winPts: play.winPts, singoff: play.singoff, playing: audio.playing,
+      teams: setup.teams.map(t => ({...t, score: sc[t.id], delta: dl[t.id], online: !!conns[t.id]})),
+      room: setup.room, joinUrl: joinUrl(), peerOk: peerStatus === "online" };
+  }
+  function pushAll() {
+    savePlay();
+    bc.postMessage(projState());
+    for (const c of allConns) { try { c.send(c.team ? teamState(c.team) : {t: "hello", teams: teamList()}); } catch {} }
+    refresh();
+  }
+  bc.onmessage = e => { if (e.data && e.data.t === "hello") bc.postMessage(projState()); };
+
+  /* ----- audio (plays from this laptop) ----- */
+  const audio = { el: new Audio(), qid: null, url: null, timer: null, playing: false };
+  audio.el.preload = "auto";
+  async function loadAudio(q) {
+    if (audio.qid === q.id && audio.url) return true;
+    const b = await IDB.get("aud-" + q.id); if (!b) return false;
+    if (audio.url) URL.revokeObjectURL(audio.url);
+    audio.url = URL.createObjectURL(b); audio.el.src = audio.url; audio.qid = q.id;
+    await new Promise(r => { if (audio.el.readyState >= 1) r(); else audio.el.addEventListener("loadedmetadata", r, {once: true}); });
+    return true;
+  }
+  async function playClip(q, sec, from) {
+    if (!q || !q.hasAudio) return;
+    if (!(await loadAudio(q))) { toast("No audio file for this question"); return; }
+    clearTimeout(audio.timer);
+    audio.el.currentTime = from ?? (+q.audioStart || 0);
+    try { await audio.el.play(); } catch { toast("Browser blocked audio — click ▶ Replay"); return; }
+    audio.playing = true; bc.postMessage(projState());
+    audio.timer = setTimeout(stopAudio, sec * 1000);
+  }
+  function stopAudio() { clearTimeout(audio.timer); try { audio.el.pause(); } catch {} if (audio.playing) { audio.playing = false; bc.postMessage(projState()); } }
+  audio.el.addEventListener("ended", stopAudio);
+
+  /* ----- game actions ----- */
+  function goto(qi) {
+    stopAudio();
+    Object.assign(play, {qi, phase: "intro", level: 1, winner: null, winPts: 0, done: false, guesses: [], singoff: null, back: null});
+    for (const k in cool) delete cool[k];
+    tab = "play"; pushAll();
+  }
+  function startQ() { play.phase = "open"; play.level = 1; play.qStart = Date.now(); pushAll(); if (curQ().kind === "song") playClip(curQ(), curQ().clips[0]); }
+  function more() { if (play.level < LEVELS) play.level++; pushAll(); if (curQ().kind === "song") playClip(curQ(), curQ().clips[play.level - 1]); }
+  function win(tid) {
+    stopAudio();
+    play.history = play.history.filter(h => !(h.qi === play.qi && h.kind !== "manual"));
+    play.winner = tid; play.winPts = setup.points[play.level - 1] ?? 0; play.done = true; play.phase = "done";
+    play.history.push({qi: play.qi, team: tid, pts: play.winPts, kind: "win"});
+    pushAll();
+  }
+  function revealNobody() { stopAudio(); play.winner = null; play.winPts = 0; play.done = true; play.phase = "done"; pushAll(); }
+  function undo() {
+    play.history = play.history.filter(h => !(h.qi === play.qi && h.kind !== "manual"));
+    play.winner = null; play.winPts = 0; play.done = false; play.phase = "open"; play.singoff = null; pushAll();
+  }
+  function singoff() { play.singoff = {teams: setup.teams.map(t => t.id).filter(id => id !== play.winner), result: null}; play.phase = "singoff"; pushAll(); }
+  function award(how, tid) {
+    play.history = play.history.filter(h => !(h.qi === play.qi && h.kind === "bonus"));
+    const half = play.winPts / 2;
+    if (how === "half") play.history.push({qi: play.qi, team: tid, pts: half, kind: "bonus"});
+    if (how === "split") play.singoff.teams.forEach(id => play.history.push({qi: play.qi, team: id, pts: half / 2, kind: "bonus"}));
+    play.singoff.result = {how, team: tid || null};
+    pushAll();
+  }
+  function closeSingoff() { play.phase = "done"; pushAll(); }
+  function ranking() { if (play.phase !== "ranking") play.back = play.phase; play.phase = "ranking"; pushAll(); }
+  function back() { play.phase = play.back || "done"; play.back = null; pushAll(); }
+  function next() { if (play.qi < N() - 1) goto(play.qi + 1); else { stopAudio(); play.phase = "final"; pushAll(); } }
+  function manual(tid, pts) { if (!pts) return; play.history.push({qi: play.qi, team: tid, pts, kind: "manual"}); pushAll(); }
+  function toLobby() { stopAudio(); play.phase = "lobby"; pushAll(); }
+
+  function openProjector() {
+    projWin = window.open(location.pathname + "?view=projector", "eoy_projector", "width=1280,height=720");
+    if (!projWin) toast("Pop-up blocked — allow pop-ups for this site");
+  }
+
+  /* ----- export / import ----- */
+  async function exportGame() {
+    toast("Packing the game file…");
+    const media = {};
+    const keys = await IDB.keys();
+    for (const k of keys) {
+      const b = await IDB.get(k);
+      media[k] = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
+    }
+    const blob = new Blob([JSON.stringify({v: 1, setup, media})], {type: "application/json"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "quiz-game.json"; a.click();
+  }
+  async function importGame(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      if (!data.setup || !Array.isArray(data.setup.questions)) throw new Error("not a quiz file");
+      for (const [k, v] of Object.entries(data.media || {})) await IDB.put(k, await (await fetch(v)).blob());
+      setup = data.setup; saveSetup(); imgCache.clear(); toast("Game imported ✓"); startPeer(); render();
+    } catch (e) { toast("Import failed: " + e.message); }
+  }
+
+  /* ----- rendering ----- */
+  function refresh() { if (tab === "setup" && app.querySelector("#cmain")) renderTop(); else render(); }
+  function render() {
+    if (!app.querySelector("#cmain")) app.innerHTML = `<div class="ctl-top" id="ctop"></div><div class="ctl-main" id="cmain"></div>`;
+    renderTop();
+    app.querySelector("#cmain").innerHTML = tab === "setup" ? renderSetup() : renderPlay();
+    if (tab === "setup") afterSetupRender();
+  }
+  function renderTop() {
+    app.querySelector("#ctop").innerHTML = `
+        <h1>🎄 Quiz host</h1>
+        <div class="tabs row"><button data-act="tab" data-v="setup" class="${tab === "setup" ? "active" : ""}">Setup</button><button data-act="tab" data-v="play" class="${tab === "play" ? "active" : ""}">Play</button></div>
+        <span class="chip">Room <b style="color:var(--gold);letter-spacing:.1em">${esc(setup.room)}</b></span>
+        <span class="chip"><span class="dot ${peerStatus === "online" ? "on" : ""}"></span>${esc(peerStatus)}</span>
+        ${setup.teams.map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${conns[t.id] ? "on" : ""}"></span>${esc(t.name)}</span>`).join("")}
+        <span style="flex:1"></span>
+        <button data-act="projector" class="primary">📽 Open projector window</button>`;
+  }
+
+  function renderPlay() {
+    const q = curQ(), sc = scores();
+    const tbtn = (act, label, cls = "", dis = false) => `<button data-act="${act}" class="${cls}" ${dis ? "disabled" : ""}>${label}</button>`;
+    let main;
+    if (play.phase === "lobby" || !q) {
+      main = `<div class="card"><h3>Lobby</h3>
+        <p>Captains open <b>${esc(joinUrl())}</b> (or scan the QR on the projector) and pick their team.</p>
+        ${location.protocol === "file:" ? `<p class="answer-box" style="background:#3a2a10;border-color:#6b4c1a;color:#ffd99a">You're running this from a local file. Phones need the hosted (GitHub Pages) link, and your posters/clips must be loaded on the hosted page too.</p>` : ""}
+        <div class="btnbar">${tbtn("goto", play.qi < 0 ? "▶ Start with question 1" : "▶ Resume question " + (play.qi + 1), "primary")}</div></div>`;
+    } else {
+      const isSong = q.kind === "song";
+      const ptsNow = setup.points[play.level - 1];
+      const ph = play.phase;
+      main = `<div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div class="bigq">Q${play.qi + 1}/${N()} · ${isSong ? "🎵 Song" : "🎬 Movie / Series"} ${esc(q.label)}</div>
+          <div class="row"><span class="muted">phase:</span><b>${esc(ph)}</b></div>
+        </div>
+        <div class="answer-box" style="margin:.7em 0">Answer (only you see this): <b>${esc(q.answers.join("  ·  ") || "⚠ no answer set")}</b></div>
+        <div class="row"><span class="muted">Reveal level</span><span class="levels">${Array.from({length: LEVELS}, (_, i) => `<span class="${i < play.level ? "on" : ""}"></span>`).join("")}</span>
+          <b>${play.level}/${LEVELS}</b><span class="muted">· now worth</span><b>${ptsNow} pts</b>${isSong ? `<span class="muted">· clip ${q.clips[play.level - 1]} s</span>` : ""}</div>
+        <div class="btnbar">
+          ${ph === "intro" ? tbtn("start", "▶ Start question (open phones)", "primary") : ""}
+          ${ph === "open" ? tbtn("more", isSong ? "🔊 Longer clip" : "🔍 Reveal more", "primary", play.level >= LEVELS) : ""}
+          ${isSong && ["open", "done", "singoff"].includes(ph) ? tbtn("replay", "▶ Replay clip") + tbtn("stop", "⏹ Stop") : ""}
+          ${isSong && play.done ? tbtn("playfull", "🎶 Play the song") : ""}
+          ${ph === "open" ? tbtn("nobody", "🙈 Nobody — show answer", "danger") : ""}
+          ${play.done && play.winner ? tbtn("undo", "↩ Undo winner (reopen)") : ""}
+          ${isSong && play.done && play.winner && ph !== "singoff" ? tbtn("singoff", "🎤 Sing-off bonus", "primary") : ""}
+          ${play.qi > 0 || play.done ? tbtn("ranking", "🏆 Show ranking", "", ph === "ranking") : ""}
+          ${ph === "ranking" ? tbtn("back", "← Back to question") : ""}
+          ${play.done ? tbtn("next", play.qi < N() - 1 ? "Next question →" : "🏁 Final results", "primary") : ""}
+        </div>
+        ${ph === "singoff" ? renderSingoff() : ""}
+        <h3 style="margin-top:1em">Guesses</h3>
+        <div class="log">${play.guesses.length ? play.guesses.map((g, i) => {
+          const t = team(g.team);
+          return `<div class="g ${g.ok ? "ok" : ""}"><span class="t">${fmt(g.at / 1000)}s</span><span class="chip" style="border-color:${esc(t?.color)}">${esc(t?.name)}</span>
+            <span class="tx">${esc(g.text)}</span><span class="muted">${Math.round(g.sim * 100)}%</span>${g.ok ? "✅" : `❌ ${!play.winner ? `<button class="small" data-act="accept" data-i="${i}">Accept</button>` : ""}`}</div>`;
+        }).join("") : `<span class="muted">No guesses yet.</span>`}</div>
+      </div>`;
+    }
+    const jump = `<select data-act-change="jump"><option value="">Jump to…</option>${setup.questions.map((qq, i) => `<option value="${i}">Q${i + 1} · ${qq.kind === "song" ? "🎵" : "🎬"} ${esc(qq.answers[0] || "(empty)")}</option>`).join("")}</select>`;
+    return `<div class="grid2">${main}
+      <div style="display:flex;flex-direction:column;gap:1.2em">
+        <div class="card"><h3>Scores</h3>
+          ${setup.teams.map(t => `<div class="score-row"><span class="dot ${conns[t.id] ? "on" : ""}"></span><span class="nm" style="color:${esc(t.color)}">${esc(t.name)}</span>
+            <button class="small" data-act="pts" data-team="${t.id}" data-v="-1">−1</button>
+            <input type="number" step="0.5" style="width:4.5em" data-pts-in="${t.id}" placeholder="±">
+            <button class="small" data-act="ptsin" data-team="${t.id}">Add</button>
+            <button class="small" data-act="pts" data-team="${t.id}" data-v="1">+1</button>
+            <span class="sc">${fmt(sc[t.id])}</span></div>`).join("")}
+          <p class="muted" style="margin:.6em 0 0;font-size:.85em">Manual points are added instantly and show on the ranking.</p>
+        </div>
+        <div class="card"><h3>Navigation</h3><div class="row">${jump}${tbtn("lobby", "Lobby screen")}</div>
+          <p class="muted" style="font-size:.85em">Keyboard: <b>Space</b> start / reveal more · <b>R</b> ranking · <b>N</b> next · <b>P</b> replay clip</p></div>
+      </div></div>`;
+  }
+  function renderSingoff() {
+    const so = play.singoff, half = play.winPts / 2;
+    const res = so.result;
+    return `<div class="card" style="margin-top:.5em;border-color:var(--gold)"><h3>🎤 Sing-off — worth ${fmt(half)} pts</h3>
+      <div class="btnbar">${so.teams.map(id => `<button data-act="award" data-how="half" data-team="${id}" style="border-color:${esc(team(id).color)}">🏅 ${esc(team(id).name)} wins (+${fmt(half)})</button>`).join("")}
+      <button data-act="award" data-how="split">🤝 Tie (+${fmt(half / 2)} each)</button><button data-act="award" data-how="none">😬 Nobody</button></div>
+      ${res ? `<div class="row"><span>Result saved: <b>${res.how === "half" ? esc(team(res.team).name) + " +" + fmt(half) : res.how === "split" ? "tie" : "nobody"}</b></span><button data-act="closeso" class="primary">Done</button></div>` : ""}</div>`;
+  }
+
+  function renderSetup() {
+    return `
+      <div class="card" style="margin-bottom:1.2em"><h3>Game settings</h3>
+        <div class="row" style="align-items:flex-start;gap:2em">
+          <div>${setup.teams.map((t, i) => `<div class="row" style="margin-bottom:.4em"><input type="color" value="${esc(t.color)}" data-team-f="color" data-i="${i}" style="padding:0;width:2.4em;height:2.2em"><input value="${esc(t.name)}" data-team-f="name" data-i="${i}"></div>`).join("")}</div>
+          <div><label>Points per reveal level (1 → 5)</label><div class="row">${setup.points.map((p, i) => `<input type="number" style="width:4em" value="${p}" data-pt="${i}">`).join("")}</div>
+            <label style="display:block;margin-top:.6em">Cooldown after a wrong guess (seconds)</label><input type="number" min="0" style="width:5em" value="${setup.cooldown}" data-set="cooldown"></div>
+          <div><label>Room code</label><div class="row"><b style="font-size:1.4em;color:var(--gold);letter-spacing:.1em">${esc(setup.room)}</b><button class="small" data-act="newroom">New code</button></div>
+            <label style="display:block;margin-top:.6em">Captains join at</label><div style="word-break:break-all">${esc(joinUrl())}</div></div>
+          <div><label>Backup</label><div class="row"><button class="small" data-act="export">⬇ Export game</button><label class="chip" style="cursor:pointer">⬆ Import<input type="file" accept=".json" class="hidden" data-import></label></div>
+            <div class="row" style="margin-top:.6em"><button class="small danger" data-act="resetscores">Reset scores & progress</button></div></div>
+        </div></div>
+      ${setup.questions.map((q, i) => renderQ(q, i)).join("")}
+      <div class="btnbar"><button data-act="addq" data-kind="movie">+ Movie/Series question</button><button data-act="addq" data-kind="song">+ Song question</button></div>`;
+  }
+  function renderQ(q, i) {
+    const isSong = q.kind === "song";
+    return `<div class="card qcard" data-qi="${i}">
+      <div class="qhead"><span class="num">Q${i + 1}</span>
+        <select data-f="kind"><option value="movie" ${!isSong ? "selected" : ""}>🎬 Movie / Series</option><option value="song" ${isSong ? "selected" : ""}>🎵 Song</option></select>
+        <input data-f="label" value="${esc(q.label)}" placeholder="Tag (e.g. 🎄 Christmas)" style="width:14em">
+        <span style="flex:1"></span>
+        <button class="small" data-act="up" data-i="${i}" ${i === 0 ? "disabled" : ""}>↑</button><button class="small" data-act="down" data-i="${i}" ${i === setup.questions.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="small danger" data-act="delq" data-i="${i}">Delete</button></div>
+      <div>
+        <div class="field"><label>${isSong ? "Cover image (optional, shown after it's guessed)" : "Poster / image"}</label>
+          <input type="file" accept="image/*" data-file="img"></div>
+        ${q.hasImage ? `<div class="thumb" data-thumb="${i}" title="Click to set the zoom focus point"><img data-img="${q.id}"><span class="focus" style="left:${q.fx}%;top:${q.fy}%"></span></div>` : `<span class="muted">No image yet</span>`}
+        ${isSong ? `<div class="field" style="margin-top:.8em"><label>Song clip (mp3/m4a)</label><input type="file" accept="audio/*" data-file="aud"></div>
+          ${q.hasAudio ? `<span class="muted">✓ audio loaded</span>` : `<span class="muted">No audio yet</span>`}` : ""}
+      </div>
+      <div>
+        <div class="field"><label>Accepted answers — one per line (first line is shown on screen)</label>
+          <textarea rows="4" data-f="answers" placeholder="Breaking Bad">${esc(q.answers.join("\n"))}</textarea></div>
+        <div class="field"><label>Typo tolerance</label>
+          <div class="row"><select data-f="tol"><option value="auto" ${q.tol === "auto" ? "selected" : ""}>Auto (by length)</option><option value="exact" ${q.tol === "exact" ? "selected" : ""}>Exact (ignoring caps/accents)</option><option value="pct" ${q.tol === "pct" ? "selected" : ""}>Custom %</option></select>
+          ${q.tol === "pct" ? `<input type="number" min="50" max="100" style="width:5em" data-f="pct" value="${q.pct}">%` : ""}</div>
+          <span class="muted" style="font-size:.8em">Caps, accents, punctuation, spaces and a leading “The / O / El / La…” are always ignored.</span></div>
+        <div class="field"><label>Test a guess</label><div class="row"><input data-test placeholder="type like a captain would" style="flex:1"><span class="test-res" data-test-res></span></div></div>
+      </div>
+      <div>
+        ${!isSong ? `<div class="field"><label>Reveal style</label><select data-f="reveal">
+            ${[["tiles", "Tiles (pieces appear)"], ["zoom", "Zoom out (from focus point)"], ["pixel", "Pixelated → sharp"], ["blur", "Blurred → sharp"]].map(([v, l]) => `<option value="${v}" ${q.reveal === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          ${q.hasImage ? `<div class="field"><label>Preview level</label><div class="row">${[1, 2, 3, 4, 5].map(l => `<button class="small" data-act="prev" data-i="${i}" data-l="${l}">${l}</button>`).join("")}<button class="small" data-act="prev" data-i="${i}" data-l="0">Full</button></div></div>
+          <div class="preview-wrap"><canvas data-prev="${i}"></canvas></div>` : ""}`
+        : `<div class="field"><label>Clip starts at (seconds into the file)</label><input type="number" min="0" step="0.5" style="width:6em" data-f="audioStart" value="${q.audioStart}"></div>
+          <div class="field"><label>Clip length per level (seconds)</label><div class="row">${q.clips.map((c, k) => `<input type="number" min="0.5" step="0.5" style="width:4em" data-clip="${k}" value="${c}">`).join("")}</div></div>
+          ${q.hasAudio ? `<div class="field"><label>Test</label><div class="row">${q.clips.map((c, k) => `<button class="small" data-act="testclip" data-i="${i}" data-k="${k}">${k + 1}: ${c}s</button>`).join("")}<button class="small" data-act="stop">⏹</button></div></div>` : ""}
+          <p class="muted" style="font-size:.85em">Bonus sing-off is available after a song is guessed.</p>`}
+      </div></div>`;
+  }
+  async function afterSetupRender() {
+    for (const el of app.querySelectorAll("img[data-img]")) { const im = await getImg(el.dataset.img); if (im) el.src = im.src; }
+    for (const cv of app.querySelectorAll("canvas[data-prev]")) drawPreview(+cv.dataset.prev, 1);
+  }
+  async function drawPreview(i, level) {
+    const q = setup.questions[i], cv = app.querySelector(`canvas[data-prev="${i}"]`); if (!cv || !q.hasImage) return;
+    const img = await getImg(q.id); if (!img) return;
+    drawReveal(cv, img, {mode: q.reveal, level: level || 5, full: level === 0, fx: q.fx, fy: q.fy, seed: q.id}, 260, 260);
+  }
+
+  /* ----- events ----- */
+  app.addEventListener("click", async e => {
+    const b = e.target.closest("[data-act]");
+    const th = e.target.closest("[data-thumb]");
+    if (th && !b) {
+      const r = th.getBoundingClientRect(), q = setup.questions[+th.dataset.thumb];
+      q.fx = Math.round((e.clientX - r.left) / r.width * 100); q.fy = Math.round((e.clientY - r.top) / r.height * 100);
+      saveSetup(); th.querySelector(".focus").style.left = q.fx + "%"; th.querySelector(".focus").style.top = q.fy + "%";
+      drawPreview(+th.dataset.thumb, 1); return;
+    }
+    if (!b) return;
+    b.blur();
+    const a = b.dataset.act, i = +b.dataset.i;
+    switch (a) {
+      case "tab": tab = b.dataset.v; render(); break;
+      case "projector": openProjector(); break;
+      case "goto": goto(play.qi < 0 ? 0 : play.qi); break;
+      case "start": startQ(); break;
+      case "more": more(); break;
+      case "replay": playClip(curQ(), curQ().clips[play.level - 1]); break;
+      case "playfull": playClip(curQ(), 600, 0); break;
+      case "stop": stopAudio(); break;
+      case "nobody": revealNobody(); break;
+      case "undo": undo(); break;
+      case "accept": { const g = play.guesses[i]; if (g) { g.ok = true; win(g.team); } break; }
+      case "singoff": singoff(); break;
+      case "award": award(b.dataset.how, b.dataset.team); break;
+      case "closeso": closeSingoff(); break;
+      case "ranking": ranking(); break;
+      case "back": back(); break;
+      case "next": next(); break;
+      case "lobby": toLobby(); break;
+      case "pts": manual(b.dataset.team, +b.dataset.v); break;
+      case "ptsin": { const inp = app.querySelector(`[data-pts-in="${b.dataset.team}"]`); manual(b.dataset.team, parseFloat(inp.value) || 0); break; }
+      case "newroom": if (confirm("New room code? Connected phones will need to rejoin.")) { setup.room = newRoom(); saveSetup(); startPeer(); render(); } break;
+      case "export": exportGame(); break;
+      case "resetscores": if (confirm("Reset all scores and go back to the lobby?")) { stopAudio(); play = freshPlay(); pushAll(); } break;
+      case "addq": setup.questions.push(makeQ({kind: b.dataset.kind})); saveSetup(); render(); break;
+      case "delq": if (confirm("Delete question " + (i + 1) + "?")) { const q = setup.questions.splice(i, 1)[0]; IDB.del("img-" + q.id); IDB.del("aud-" + q.id); saveSetup(); render(); } break;
+      case "up": case "down": { const j = a === "up" ? i - 1 : i + 1; [setup.questions[i], setup.questions[j]] = [setup.questions[j], setup.questions[i]]; saveSetup(); render(); break; }
+      case "prev": drawPreview(i, +b.dataset.l); break;
+      case "testclip": { const q = setup.questions[i]; playClip(q, q.clips[+b.dataset.k]); break; }
+    }
+  });
+  app.addEventListener("change", async e => {
+    const t = e.target;
+    if (t.dataset.actChange === "jump" && t.value !== "") { if (play.phase !== "open" || confirm("Leave the current question?")) goto(+t.value); return; }
+    if (t.dataset.import !== undefined && t.files[0]) { importGame(t.files[0]); return; }
+    if (t.dataset.teamF) { setup.teams[+t.dataset.i][t.dataset.teamF] = t.value; saveSetup(); pushAll(); return; }
+    if (t.dataset.pt) { setup.points[+t.dataset.pt] = parseFloat(t.value) || 0; saveSetup(); return; }
+    if (t.dataset.set === "cooldown") { setup.cooldown = Math.max(0, parseFloat(t.value) || 0); saveSetup(); return; }
+    const card = t.closest("[data-qi]"); if (!card) return;
+    const q = setup.questions[+card.dataset.qi];
+    if (t.dataset.file && t.files[0]) {
+      const kind = t.dataset.file; await IDB.put(kind + "-" + q.id, t.files[0]);
+      if (kind === "img") { q.hasImage = true; imgCache.delete(q.id); } else { q.hasAudio = true; if (audio.qid === q.id) audio.qid = null; }
+      saveSetup(); render(); bc.postMessage({t: "media", id: q.id}); return;
+    }
+    if (t.dataset.clip) { q.clips[+t.dataset.clip] = Math.max(.5, parseFloat(t.value) || 1); saveSetup(); render(); return; }
+    const f = t.dataset.f; if (!f) return;
+    if (f === "answers") q.answers = t.value.split("\n").map(s => s.trim()).filter(Boolean);
+    else if (f === "pct" || f === "audioStart") q[f] = parseFloat(t.value) || 0;
+    else q[f] = t.value;
+    saveSetup();
+    if (["kind", "tol", "reveal"].includes(f)) render();
+  });
+  app.addEventListener("input", e => {
+    const t = e.target;
+    if (t.dataset.f === "answers") { const q = setup.questions[+t.closest("[data-qi]").dataset.qi]; q.answers = t.value.split("\n").map(s => s.trim()).filter(Boolean); saveSetup(); }
+    if (t.dataset.test !== undefined) {
+      const card = t.closest("[data-qi]"), q = setup.questions[+card.dataset.qi], out = card.querySelector("[data-test-res]");
+      if (!t.value.trim()) { out.textContent = ""; return; }
+      const m = matchAnswer(t.value, q);
+      out.className = "test-res " + (m.ok ? "ok" : "bad");
+      out.textContent = (m.ok ? "✓ accepted" : "✗ rejected") + ` (${Math.round(m.sim * 100)}%)`;
+    }
+  });
+  document.addEventListener("keydown", e => {
+    if (tab !== "play" || e.target.matches("input,textarea,select")) return;
+    const k = e.key.toLowerCase();
+    if (k === " ") { e.preventDefault(); if (play.phase === "intro") startQ(); else if (play.phase === "open") more(); }
+    else if (k === "r" && (play.qi > 0 || play.done)) ranking();
+    else if (k === "n" && play.done && play.phase !== "singoff") next();
+    else if (k === "p" && curQ()?.kind === "song") playClip(curQ(), curQ().clips[play.level - 1]);
+  });
+  setInterval(() => { if (tab === "play" && play.phase === "open") { /* keep connection dots fresh */ } }, 5000);
+  window.addEventListener("beforeunload", () => { try { peer && peer.destroy(); } catch {} });
+
+  render(); startPeer();
+  setTimeout(() => bc.postMessage(projState()), 300);
+}
+
+/* =====================================================================
+   PROJECTOR
+   ===================================================================== */
+function runProjector() {
+  const bc = new BroadcastChannel("eoyquiz");
+  let S = null, lastKey = "";
+  const snow = document.createElement("div"); snow.className = "snow";
+  for (let i = 0; i < 40; i++) { const f = document.createElement("i"); f.style.left = Math.random() * 100 + "vw"; f.style.animationDuration = 8 + Math.random() * 14 + "s"; f.style.animationDelay = -Math.random() * 20 + "s"; const s = 3 + Math.random() * 6; f.style.width = f.style.height = s + "px"; snow.appendChild(f); }
+  document.body.appendChild(snow);
+  app.innerHTML = `<div class="pj-hint">Waiting for the host panel… (keep the “?host” tab open)</div>`;
+  bc.onmessage = e => {
+    const d = e.data; if (!d) return;
+    if (d.t === "state") { S = d; render(); }
+    else if (d.t === "wrong") { const el = document.querySelector(`.tchip[data-t="${d.team}"]`); if (el) { el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake"); } }
+    else if (d.t === "media") { imgCache.delete(d.id); lastKey = ""; render(); }
+  };
+  bc.postMessage({t: "hello"});
+  setInterval(() => { if (!S) bc.postMessage({t: "hello"}); }, 1500);
+  window.addEventListener("resize", () => { lastKey = ""; render(); });
+  document.addEventListener("dblclick", () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); });
+
+  const chips = () => `<div class="pj-foot">${S.teams.map(t => `<div class="tchip" data-t="${t.id}" style="--c:${esc(t.color)}"><span class="x">✗</span>${esc(t.name)}<span class="sc">${fmt(t.score)}</span></div>`).join("")}</div>`;
+  const kindLbl = q => q.kind === "song" ? "🎵 Song" : "🎬 Movie / Series";
+
+  function render() {
+    if (!S) return;
+    const key = JSON.stringify([S.phase, S.qi, S.level, S.done, S.winner, S.winPts, S.singoff, S.playing, S.teams, S.q && S.q.id, S.room, S.joinUrl]);
+    if (key === lastKey) return; lastKey = key;
+    const q = S.q, head = q ? `<div class="pj-head"><span>Question ${S.qi + 1} / ${S.total}</span><span class="badge">${kindLbl(q)} ${esc(q.label)}</span></div>` : "";
+    let html = "";
+    switch (S.phase) {
+      case "lobby":
+        html = `<div class="pj-stage"><div class="lobby">
+          <div><p class="big-title">🎄 The End-of-Year Quiz</p><p class="sub" style="margin-top:3vh">Captains: scan the code or open<br><b style="color:var(--text)">${esc(S.joinUrl)}</b></p>
+          <div class="roomcode" style="margin-top:3vh">${esc(S.room)}</div></div>
+          <div class="qrbox" id="qr"></div></div></div>
+          <div class="pj-foot">${S.teams.map(t => `<div class="tchip" style="--c:${esc(t.color)}"><span class="dot ${t.online ? "on" : ""}"></span>${esc(t.name)} ${t.online ? "✓" : "…"}</div>`).join("")}</div>`;
+        break;
+      case "intro":
+        html = head + `<div class="pj-stage"><div style="text-align:center"><div style="font-size:18vh">${q.kind === "song" ? "🎵" : "🎬"}</div>
+          <p class="big-title">Question ${S.qi + 1}</p><p class="sub">${kindLbl(q)} ${esc(q.label)} · up to ${fmt(S.points[0])} points</p></div></div>` + chips();
+        break;
+      case "open": case "done": case "singoff": {
+        const lv = `<div class="lvl-dots">${Array.from({length: LEVELS}, (_, i) => `<i class="${i < S.level ? "on" : ""}"></i>`).join("")}<span style="margin-left:1vw">${S.done ? "" : "Now worth " + fmt(S.points[S.level - 1]) + " pts"}</span></div>`;
+        let stage;
+        if (S.phase === "singoff") {
+          const ts = S.singoff.teams.map(id => S.teams.find(t => t.id === id));
+          const res = S.singoff.result;
+          stage = `<div style="text-align:center"><div style="font-size:16vh">🎤</div><p class="big-title">Sing-off!</p>
+            <p class="sub" style="font-size:5vh;margin:2vh 0">${ts.map(t => `<b style="color:${esc(t.color)}">${esc(t.name)}</b>`).join(" &nbsp;vs&nbsp; ")}</p>
+            <p class="sub">Best performance wins +${fmt(S.winPts / 2)} pts</p>
+            ${res ? `<p class="big-title" style="font-size:7vh;margin-top:3vh">${res.how === "half" ? `🏅 <span style="color:${esc(S.teams.find(t => t.id === res.team).color)}">${esc(S.teams.find(t => t.id === res.team).name)}</span> +${fmt(S.winPts / 2)}` : res.how === "split" ? "🤝 It's a tie!" : "😬 Nobody convinced the judge"}</p>` : ""}</div>`;
+        } else if (q.kind === "song" && !(S.done && q.hasImage)) {
+          stage = `<div class="song-vis"><div class="eq ${S.playing ? "playing" : ""}">${Array.from({length: 14}, () => "<b></b>").join("")}</div>
+            <div class="sub">${S.done ? "" : `Clip ${S.level} · ${fmt(q.clip)} seconds`}</div></div>`;
+        } else if (q.hasImage) {
+          stage = `<div class="reveal-box"><canvas id="cv"></canvas></div>`;
+        } else stage = `<div class="sub">(no image loaded for this question)</div>`;
+        let banner = "";
+        if (S.done && S.phase === "done") {
+          const w = S.winner && S.teams.find(t => t.id === S.winner);
+          banner = w ? `<div class="banner" style="--c:${esc(w.color)}"><div class="who">🎉 ${esc(w.name)} got it! +${fmt(S.winPts)}</div><div class="ans">${esc(q.answer)}</div></div>`
+                     : `<div class="banner"><div class="who" style="color:var(--muted)">Nobody got it…</div><div class="ans">${esc(q.answer)}</div></div>`;
+        }
+        html = head + `<div class="pj-stage" id="stage">${stage}${banner}</div>` + (S.phase === "singoff" ? "" : lv) + chips();
+        break;
+      }
+      case "ranking": {
+        const ts = [...S.teams].sort((a, b) => b.score - a.score), max = Math.max(1, ...ts.map(t => t.score));
+        html = `<div class="pj-head"><span>After question ${S.qi + 1} / ${S.total}</span><span class="badge">🏆 Ranking</span></div>
+          <div class="pj-stage"><div class="rank">${ts.map((t, i) => `<div class="r" style="--c:${esc(t.color)}"><div class="pos">${["🥇", "🥈", "🥉"][i] || i + 1}</div>
+            <div><div class="bar" style="width:${12 + 88 * Math.max(0, t.score) / max}%">${esc(t.name)}</div></div>
+            <div class="pts">${fmt(t.score)}${t.delta ? `<span class="delta">+${fmt(t.delta)}</span>` : ""}</div></div>`).join("")}</div></div>`;
+        break;
+      }
+      case "final": {
+        const ts = [...S.teams].sort((a, b) => b.score - a.score);
+        const order = [ts[1], ts[0], ts[2]].filter(Boolean), hts = {0: 22, 1: 34, 2: 14};
+        html = `<div class="pj-stage" style="flex-direction:column;gap:5vh"><p class="big-title">🎄 Final results 🎄</p>
+          <div class="podium">${order.map(t => { const pos = ts.indexOf(t); return `<div class="p" style="--c:${esc(t.color)}"><div class="nm">${esc(t.name)}</div><div class="sc">${fmt(t.score)} pts</div><div class="blk" style="height:${hts[pos === 0 ? 1 : pos === 1 ? 0 : 2]}vh">${pos + 1}</div></div>`; }).join("")}</div></div>`;
+        break;
+      }
+    }
+    app.innerHTML = `<div class="pj">${html}</div>`;
+    if (S.phase === "lobby" && typeof QRCode !== "undefined") { try { new QRCode(document.getElementById("qr"), {text: S.joinUrl, width: 512, height: 512, correctLevel: QRCode.CorrectLevel.M}); } catch {} }
+    const cv = document.getElementById("cv");
+    if (cv && q) {
+      getImg(q.id).then(img => {
+        if (!img || !document.body.contains(cv)) return;
+        const st = document.getElementById("stage").getBoundingClientRect();
+        drawReveal(cv, img, {mode: q.kind === "song" ? "none" : q.reveal, level: S.level, full: S.done, fx: q.fx, fy: q.fy, seed: q.id}, st.width * .92, st.height * .96);
+      });
+    }
+  }
+}
+
+/* =====================================================================
+   TEAM PHONE
+   ===================================================================== */
+function runTeam() {
+  let room = (P.get("room") || load("eoy_room") || "").toUpperCase();
+  let myTeam = room ? load("eoy_team_" + room) : null;
+  let peer = null, conn = null, connState = "idle", teams = [], S = null, fb = {text: "", cls: ""}, coolUntil = 0, kicked = false, draft = "";
+  let retryT = null, wake = null;
+
+  const send = d => { try { conn && conn.open && conn.send(d); } catch {} };
+  function connect() {
+    if (!room) { render(); return; }
+    if (typeof Peer === "undefined") { connState = "nolib"; render(); return; }
+    if (!peer || peer.destroyed) {
+      peer = new Peer({debug: 1});
+      peer.on("open", dial);
+      peer.on("error", e => { connState = e.type === "peer-unavailable" ? "noroom" : "error"; render(); retry(3500); });
+      peer.on("disconnected", () => { try { peer.reconnect(); } catch {} });
+      connState = "connecting"; render();
+    } else if (peer.open) dial();
+  }
+  function dial() {
+    if (conn && conn.open) return;
+    connState = "connecting"; render();
+    conn = peer.connect(PREFIX + room, {reliable: true});
+    conn.on("open", () => { connState = "ok"; if (myTeam) send({t: "claim", team: myTeam}); render(); });
+    conn.on("data", onData);
+    conn.on("close", () => { connState = "lost"; render(); retry(1500); });
+  }
+  function retry(ms) { clearTimeout(retryT); retryT = setTimeout(connect, ms); }
+  setInterval(() => { if (room && !(conn && conn.open)) connect(); }, 6000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (!(conn && conn.open)) connect(); askWake(); } });
+  async function askWake() { try { if ("wakeLock" in navigator && !wake) { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => wake = null); } } catch {} }
+
+  function onData(d) {
+    if (!d) return;
+    if (d.t === "hello") { teams = d.teams || []; if (myTeam && !teams.find(t => t.id === myTeam)) myTeam = null; render(); }
+    else if (d.t === "state") {
+      const newQ = !S || S.qi !== d.qi || (S.phase !== "open" && d.phase === "open");
+      S = d; teams = d.teams || teams;
+      if (newQ) { fb = {text: "", cls: ""}; draft = ""; }
+      coolUntil = Date.now() + (d.coolMs || 0);
+      render();
+    }
+    else if (d.t === "result") {
+      if (d.ok) fb = {text: "✅ Correct!", cls: "ok"};
+      else if (d.closed) fb = {text: "Too late — question closed", cls: "warn"};
+      else if (d.cooldown && d.ok === undefined) { coolUntil = Date.now() + d.cooldown; fb = {text: "⏳ Wait a moment…", cls: "warn"}; }
+      else { coolUntil = Date.now() + (d.cooldown || 0); fb = {text: d.close ? "🔥 So close! Not quite…" : "❌ Not it", cls: "bad"}; if (navigator.vibrate) navigator.vibrate(120); }
+      render();
+    }
+    else if (d.t === "kicked") { kicked = true; myTeam = null; save("eoy_team_" + room, null); render(); }
+  }
+
+  function statusHtml() {
+    if (!S) return `<span class="big">You're in! 🎉</span>Waiting for the host…`;
+    const me = teams.find(t => t.id === myTeam);
+    switch (S.phase) {
+      case "lobby": return `<span class="big">You're in! 🎉</span>Look at the big screen — the game starts soon.`;
+      case "intro": return `<span class="big">Question ${S.qi + 1} is coming</span>${S.kind === "song" ? "🎵 Song" : "🎬 Movie / Series"} ${esc(S.label)} — get ready!`;
+      case "open": return `<span class="big">Question ${S.qi + 1} — guess!</span>${S.kind === "song" ? "🎵 Name the song" : "🎬 Name the movie / series"}`;
+      case "done":
+        if (S.winner && S.winner.id === myTeam) return `<span class="big">🎉 You got it! +${fmt(S.winPts)}</span>${esc(S.answer)}`;
+        if (S.winner) return `<span class="big" style="color:${esc(S.winner.color)}">${esc(S.winner.name)} got it</span>It was: <b>${esc(S.answer)}</b>`;
+        return `<span class="big">Nobody got it</span>It was: <b>${esc(S.answer)}</b>`;
+      case "singoff": return S.singoff && S.singoff.includes(myTeam) ? `<span class="big">🎤 Sing-off!</span>Your team can sing for bonus points — go!` : `<span class="big">🎤 Sing-off</span>The other teams are singing. Enjoy 😄`;
+      case "ranking": return `<span class="big">🏆 Ranking</span>Check the big screen. You have <b>${fmt(S.score)}</b> pts.`;
+      case "final": return `<span class="big">🏁 Game over!</span>Your team finished with <b>${fmt(S.score)}</b> pts.`;
+    }
+    return "";
+  }
+
+  function render() {
+    const gEl = document.getElementById("g"); if (gEl) draft = gEl.value;
+    let html;
+    if (!room) {
+      html = `<h1>🎄 Quiz captain</h1><div class="status">Enter the room code shown on the big screen</div>
+        <div class="guess"><input id="rc" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="ABCD" style="text-align:center;letter-spacing:.3em;text-transform:uppercase">
+        <button class="primary" data-act="room">Join</button></div>`;
+    } else if (connState !== "ok") {
+      const msg = {connecting: "Connecting…", lost: "Connection lost — reconnecting…", noroom: `Room <b>${esc(room)}</b> not found. Is the host screen open?`, error: "Connection problem — retrying…", nolib: "Couldn't load the game library. Check your internet.", idle: "Starting…"}[connState] || "Connecting…";
+      html = `<h1>🎄 Quiz captain</h1><div class="status">${msg}</div><div class="foot"><button data-act="changeroom">Change room code</button></div>`;
+    } else if (!myTeam) {
+      html = `<h1>🎄 Pick your team</h1>${kicked ? `<div class="status">Another phone took over your team. Pick again.</div>` : ""}
+        <div class="teampick">${teams.map(t => `<button data-act="team" data-team="${t.id}" style="--c:${esc(t.color)}"><span>${esc(t.name)}</span><span>${t.online ? "📱 taken" : ""}</span></button>`).join("")}</div>
+        <p class="muted" style="text-align:center">One phone per team — the captain types the answers.</p>`;
+    } else {
+      // Playing screen: build the skeleton once, then only update its parts,
+      // so the phone keyboard never closes while the captain is typing.
+      if (!document.getElementById("g")) {
+        app.innerHTML = `<div class="tm"><div class="bar" id="tbar"></div><div class="status" id="tstatus"></div>
+          <div class="guess" id="tguess"><input id="g" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Type your answer…" enterkeyhint="send">
+          <button class="primary" data-act="send" id="tsend">Send</button></div>
+          <div class="fb" id="tfb"></div><div class="foot"><button data-act="switch">Switch team</button></div></div>`;
+        document.getElementById("g").value = draft;
+      }
+      updatePlay();
+      return;
+    }
+    app.innerHTML = `<div class="tm">${html}</div>`;
+  }
+  function updatePlay() {
+    const me = teams.find(t => t.id === myTeam) || {name: "?", color: "#555"};
+    const open = !!(S && S.phase === "open");
+    const bar = document.getElementById("tbar"); if (!bar) return;
+    bar.style.setProperty("--c", me.color);
+    bar.innerHTML = `<span>${esc(me.name)}</span><span>${S ? fmt(S.score) : 0} pts</span>`;
+    const st = statusHtml(), stEl = document.getElementById("tstatus");
+    if (stEl.innerHTML !== st) stEl.innerHTML = st;
+    document.getElementById("tguess").classList.toggle("hidden", !open);
+    const g = document.getElementById("g");
+    if (!open && g.value) { g.value = ""; draft = ""; }
+    const cd = Math.max(0, coolUntil - Date.now()), btn = document.getElementById("tsend");
+    btn.disabled = cd > 0; btn.textContent = cd > 0 ? `Wait ${Math.ceil(cd / 1000)}s` : "Send";
+    const f = document.getElementById("tfb");
+    f.className = "fb " + fb.cls; f.textContent = open || (S && S.phase === "done") ? fb.text : "";
+  }
+  setInterval(() => { if (S && S.phase === "open" && document.getElementById("tsend")) updatePlay(); }, 250);
+
+  function submit() {
+    const g = document.getElementById("g"); if (!g) return;
+    const text = g.value.trim(); if (!text || Date.now() < coolUntil) return;
+    send({t: "guess", text, qi: S.qi}); fb = {text: "Sent…", cls: ""}; render();
+  }
+  app.addEventListener("click", e => {
+    const b = e.target.closest("[data-act]"); if (!b) return; askWake();
+    switch (b.dataset.act) {
+      case "room": { const v = document.getElementById("rc").value.trim().toUpperCase(); if (v.length === 4) { room = v; save("eoy_room", room); myTeam = load("eoy_team_" + room); connect(); } break; }
+      case "changeroom": room = ""; save("eoy_room", ""); try { peer && peer.destroy(); } catch {} peer = null; conn = null; connState = "idle"; render(); break;
+      case "team": myTeam = b.dataset.team; kicked = false; save("eoy_team_" + room, myTeam); send({t: "claim", team: myTeam}); render(); break;
+      case "switch": send({t: "release"}); myTeam = null; save("eoy_team_" + room, null); render(); break;
+      case "send": submit(); break;
+    }
+  });
+  app.addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    if (e.target.id === "g") { e.preventDefault(); submit(); }
+    if (e.target.id === "rc") app.querySelector('[data-act="room"]').click();
+  });
+  app.addEventListener("input", e => { if (e.target.id === "g") draft = e.target.value; });
+  if (room) save("eoy_room", room);
+  render(); connect();
+}
+
+/* ---------------- boot ---------------- */
+if (MODE === "control") runControl();
+else if (MODE === "projector") runProjector();
+else runTeam();
+</script>
+</body>
+</html>
