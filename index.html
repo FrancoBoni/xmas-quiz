@@ -379,16 +379,17 @@ function runControl() {
   let projWin = null;
 
   const N = () => setup.questions.length;
+  const TEAMS = () => setup.teams.slice(0, Math.max(1, Math.min(setup.teams.length, +setup.teamCount || setup.teams.length)));
   const curQ = () => setup.questions[play.qi];
   const team = id => setup.teams.find(t => t.id === id);
   const joinUrl = () => location.origin + location.pathname + "?room=" + setup.room;
   function scores() {
-    const s = {}; setup.teams.forEach(t => s[t.id] = 0);
+    const s = {}; TEAMS().forEach(t => s[t.id] = 0);
     play.history.forEach(h => { s[h.team] = (s[h.team] || 0) + h.pts; });
     return s;
   }
   function deltas() {
-    const d = {}; setup.teams.forEach(t => d[t.id] = 0);
+    const d = {}; TEAMS().forEach(t => d[t.id] = 0);
     play.history.filter(h => h.qi === play.qi && h.kind !== "manual").forEach(h => d[h.team] += h.pts);
     return d;
   }
@@ -444,19 +445,19 @@ function runControl() {
     }
   }
   setInterval(() => { // refresh online dots when a phone goes quiet
-    const sig = setup.teams.map(t => isOnline(t.id) ? 1 : 0).join("");
+    const sig = TEAMS().map(t => isOnline(t.id) ? 1 : 0).join("");
     if (sig !== onlineSig) { onlineSig = sig; pushAll(); }
     const lbl = busLabel(); if (lbl !== busStatus) { busStatus = lbl; refresh(); }
   }, 3000);
   let onlineSig = "";
   function phoneState() {
     const q = curQ(), w = play.winner && team(play.winner), sc = scores(), now = Date.now(), cl = {};
-    setup.teams.forEach(t => cl[t.id] = Math.max(0, (cool[t.id] || 0) - now));
+    TEAMS().forEach(t => cl[t.id] = Math.max(0, (cool[t.id] || 0) - now));
     return { t: "state", room: setup.room, phase: play.phase, qi: play.qi, total: N(), kind: q?.kind, label: q?.label || "", level: play.level,
       open: play.phase === "open", done: play.done, winner: w ? {id: w.id, name: w.name, color: w.color} : null, winPts: play.winPts, ptsNow: q && q.kind === "phrase" ? (+q.numPts || setup.points[0]) : (setup.points[play.level - 1] ?? 0), levels: q && q.kind === "phrase" ? 0 : LEVELS,
       answer: play.done && q ? (q.answers[0] || "") : null, cool: cl,
       locked: Object.keys(play.locks || {}), prompt: q ? (q.prompt || "") : "", numResults: play.done ? play.numResults : null, winners: play.done ? play.winners : [], numPts: q ? (+q.numPts || setup.points[0]) : 0, singoff: play.singoff ? play.singoff.teams : null,
-      teams: setup.teams.map(t => ({id: t.id, name: t.name, color: t.color, online: isOnline(t.id), owner: owner[t.id] || null, score: sc[t.id] || 0})) };
+      teams: TEAMS().map(t => ({id: t.id, name: t.name, color: t.color, online: isOnline(t.id), owner: owner[t.id] || null, score: sc[t.id] || 0})) };
   }
   function publishState(only) { if (bus) bus.pub(topicFor(setup.room) + "/state", phoneState(), true, only || null); }
 
@@ -504,7 +505,7 @@ function runControl() {
       play.locks[tid] = {value: v, at: now - play.qStart};
       play.guesses.unshift({team: tid, text: String(v), ok: false, sim: 0, at: now - play.qStart, level: 1, test: !cid, num: true});
       reply(cid, {t: "result", locked: v}); pushAll();
-      if (Object.keys(play.locks).length >= setup.teams.length) toast("Todos los equipos respondieron: tocá Revelar");
+      if (Object.keys(play.locks).length >= TEAMS().length) toast("Todos los equipos respondieron: tocá Revelar");
       return {locked: true, value: v};
     }
     const m = matchAnswer(text, q);
@@ -525,7 +526,7 @@ function runControl() {
     return { t: "state", phase: play.phase, qi: play.qi, total: N(), level: play.level, points: setup.points, done: play.done,
       q: q ? {id: q.id, kind: q.kind, label: q.label, reveal: q.reveal, fx: q.fx, fy: q.fy, cols: q.cols, rows: q.rows, order: q.order, hasImage: q.hasImage, answer: q.answers[0] || "?", clip: q.clips[play.level - 1]} : null,
       winner: play.winner, winPts: play.winPts, singoff: play.singoff, playing: audio.playing,
-      teams: setup.teams.map(t => ({...t, score: sc[t.id], delta: dl[t.id], online: isOnline(t.id)})),
+      teams: TEAMS().map(t => ({...t, score: sc[t.id], delta: dl[t.id], online: isOnline(t.id)})),
       room: setup.room, joinUrl: joinUrl() };
   }
   function pushAll() {
@@ -594,7 +595,7 @@ function runControl() {
     play.numResults = res; play.winner = play.winners[0] || null; play.winPts = play.winners.length ? pts / play.winners.length : 0;
     play.done = true; play.phase = "done"; pushAll();
   }
-  function singoff() { play.singoff = {teams: setup.teams.map(t => t.id).filter(id => id !== play.winner), result: null}; play.phase = "singoff"; pushAll(); }
+  function singoff() { play.singoff = {teams: TEAMS().map(t => t.id).filter(id => id !== play.winner), result: null}; play.phase = "singoff"; pushAll(); }
   function award(how, tid) {
     play.history = play.history.filter(h => !(h.qi === play.qi && h.kind === "bonus"));
     const half = play.winPts / 2;
@@ -650,7 +651,7 @@ function runControl() {
         <div class="tabs row"><button data-act="tab" data-v="setup" class="${tab === "setup" ? "active" : ""}">Preparar</button><button data-act="tab" data-v="play" class="${tab === "play" ? "active" : ""}">Jugar</button></div>
         <span class="chip">Sala <b style="color:var(--gold);letter-spacing:.1em">${esc(setup.room)}</b></span>
         <span class="chip"><span class="dot ${bus && bus.count() ? "on" : ""}"></span>${esc(busStatus)}</span>
-        ${setup.teams.map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span>${esc(t.name)}</span>`).join("")}
+        ${TEAMS().map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span>${esc(t.name)}</span>`).join("")}
         <span style="flex:1"></span>
         <button data-act="projector" class="primary">📽 Ventana de proyector</button>`;
   }
@@ -675,13 +676,13 @@ function runControl() {
         </div>
         ${frameUrl ? `<div class="hostframe"><img src="${frameUrl}" alt="Lo que ven los celulares"></div><div class="muted" style="font-size:.8em;text-align:center">↑ lo que ven los equipos en sus celulares</div>` : (q.kind === "movie" && !q.hasImage ? `<div class="answer-box" style="background:#3a2a10;border-color:#6b4c1a;color:#ffd99a;margin:.6em 0">⚠ Esta pregunta no tiene imagen (pestaña Preparar)</div>` : "")}
         <div class="answer-box" style="margin:.7em 0">Respuesta (solo la ves vos): <b>${esc(q.answers.join("  ·  ") || "⚠ sin respuesta cargada")}</b></div>
-        ${isPhrase ? `<div class="answer-box" style="margin:.6em 0;background:var(--card);border-color:var(--line);color:var(--text);white-space:pre-line;font-style:italic">“${esc(q.prompt || "")}”</div><div class="row"><span class="muted">Primer acierto gana</span><b>${fmt(+q.numPts || setup.points[0])} pts</b></div>` : isNum ? `<div class="row"><span class="muted">Gana el más cercano</span><b>${fmt(+q.numPts || setup.points[0])} pts</b><span class="muted">· respuestas:</span>${setup.teams.map(t => `<span class="chip" style="border-color:${esc(t.color)}">${esc(t.name)} ${play.locks[t.id] ? "🔒 " + fmt(play.locks[t.id].value) : "…"}</span>`).join("")}</div>` : `<div class="row"><span class="muted">Nivel</span><span class="levels">${Array.from({length: LEVELS}, (_, i) => `<span class="${i < play.level ? "on" : ""}"></span>`).join("")}</span>
+        ${isPhrase ? `<div class="answer-box" style="margin:.6em 0;background:var(--card);border-color:var(--line);color:var(--text);white-space:pre-line;font-style:italic">“${esc(q.prompt || "")}”</div><div class="row"><span class="muted">Primer acierto gana</span><b>${fmt(+q.numPts || setup.points[0])} pts</b></div>` : isNum ? `<div class="row"><span class="muted">Gana el más cercano</span><b>${fmt(+q.numPts || setup.points[0])} pts</b><span class="muted">· respuestas:</span>${TEAMS().map(t => `<span class="chip" style="border-color:${esc(t.color)}">${esc(t.name)} ${play.locks[t.id] ? "🔒 " + fmt(play.locks[t.id].value) : "…"}</span>`).join("")}</div>` : `<div class="row"><span class="muted">Nivel</span><span class="levels">${Array.from({length: LEVELS}, (_, i) => `<span class="${i < play.level ? "on" : ""}"></span>`).join("")}</span>
           <b>${play.level}/${LEVELS}</b><span class="muted">· vale</span><b>${ptsNow} pts</b>${isSong ? `<span class="muted">· fragmento de ${q.clips[play.level - 1]} s</span>` : ""}</div>`}
         ${isNum && play.numResults ? `<div class="answer-box" style="margin:.6em 0">${play.numResults.length ? play.numResults.map(r => `${esc(team(r.team).name)}: <b>${fmt(r.value)}</b> (diferencia ${r.diff === null ? "?" : fmt(r.diff)})${play.winners.includes(r.team) ? " 🏆" : ""}`).join(" · ") : "Ningún equipo respondió."}</div>` : ""}
         <div class="btnbar">
           ${ph === "intro" ? tbtn("start", "▶ Arrancar la pregunta", "primary") : ""}
           ${ph === "open" && !isNum && !isPhrase ? tbtn("more", isSong ? "🔊 Fragmento más largo" : "🔍 Mostrar más", "primary", play.level >= LEVELS) : ""}
-          ${ph === "open" && isNum ? tbtn("revealnum", `🔓 Revelar respuestas (${Object.keys(play.locks).length}/${setup.teams.length} respondieron)`, "primary") : ""}
+          ${ph === "open" && isNum ? tbtn("revealnum", `🔓 Revelar respuestas (${Object.keys(play.locks).length}/${TEAMS().length} respondieron)`, "primary") : ""}
           ${isSong && ["open", "done", "singoff"].includes(ph) ? tbtn("replay", "▶ Repetir fragmento") + tbtn("stop", "⏹ Parar") : ""}
           ${isSong && play.done ? tbtn("playfull", "🎶 Poner la canción") : ""}
           ${ph === "open" && !isNum ? tbtn("nobody", "🙈 Nadie: mostrar respuesta", "danger") : ""}
@@ -702,7 +703,7 @@ function runControl() {
     return `<div class="grid2">${main}
       <div style="display:flex;flex-direction:column;gap:1.2em">
         <div class="card"><h3>Puntajes</h3>
-          ${setup.teams.map(t => `<div class="score-row"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span><span class="nm" style="color:${esc(t.color)}">${esc(t.name)}</span>
+          ${TEAMS().map(t => `<div class="score-row"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span><span class="nm" style="color:${esc(t.color)}">${esc(t.name)}</span>
             <button class="small" data-act="pts" data-team="${t.id}" data-v="-1">−1</button>
             <input type="number" step="0.5" style="width:4.5em" data-pts-in="${t.id}" placeholder="±">
             <button class="small" data-act="ptsin" data-team="${t.id}">Sumar</button>
@@ -711,7 +712,7 @@ function runControl() {
           <p class="muted" style="margin:.6em 0 0;font-size:.85em">Los puntos que sumes a mano se ven al toque en el ranking.</p>
         </div>
         <div class="card"><h3>🧪 Probar sin celulares</h3>
-          <div class="row"><select data-test-team>${setup.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
+          <div class="row"><select data-test-team>${TEAMS().map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
           <input data-test-guess placeholder="respuesta de prueba" style="flex:1;min-width:8em"><button data-act="testguess">Enviar</button></div>
           <p class="muted" style="font-size:.85em;margin:.5em 0 0">Pasa por los mismos controles que un celular, así podés ensayar todo solo.</p></div>
         <div class="card"><h3>Navegación</h3><div class="row">${jump}${tbtn("lobby", "Pantalla de espera")}</div>
@@ -731,7 +732,8 @@ function runControl() {
     return `
       <div class="card" style="margin-bottom:1.2em"><h3>Configuración</h3>
         <div class="row" style="align-items:flex-start;gap:2em">
-          <div>${setup.teams.map((t, i) => `<div class="row" style="margin-bottom:.4em"><input type="color" value="${esc(t.color)}" data-team-f="color" data-i="${i}" style="padding:0;width:2.4em;height:2.2em"><input value="${esc(t.name)}" data-team-f="name" data-i="${i}"></div>`).join("")}</div>
+          <div><label>Cantidad de equipos</label><div class="row" style="margin-bottom:.6em"><select data-set="teamCount">${[1, 2, 3].map(n => `<option value="${n}" ${TEAMS().length === n ? "selected" : ""}>${n === 1 ? "1 (para probar)" : n}</option>`).join("")}</select></div>
+          ${TEAMS().map((t, i) => `<div class="row" style="margin-bottom:.4em"><input type="color" value="${esc(t.color)}" data-team-f="color" data-i="${i}" style="padding:0;width:2.4em;height:2.2em"><input value="${esc(t.name)}" data-team-f="name" data-i="${i}"></div>`).join("")}</div>
           <div><label>Puntos por nivel de revelado (1 → 5)</label><div class="row">${setup.points.map((p, i) => `<input type="number" style="width:4em" value="${p}" data-pt="${i}">`).join("")}</div>
             <label style="display:block;margin-top:.6em">Espera tras una respuesta incorrecta (segundos)</label><input type="number" min="0" style="width:5em" value="${setup.cooldown}" data-set="cooldown"></div>
           <div><label>Código de sala</label><div class="row"><b style="font-size:1.4em;color:var(--gold);letter-spacing:.1em">${esc(setup.room)}</b><button class="small" data-act="newroom">Código nuevo</button></div>
@@ -862,6 +864,7 @@ function runControl() {
     if (t.dataset.import !== undefined && t.files[0]) { importGame(t.files[0]); return; }
     if (t.dataset.teamF) { setup.teams[+t.dataset.i][t.dataset.teamF] = t.value; saveSetup(); pushAll(); return; }
     if (t.dataset.pt) { setup.points[+t.dataset.pt] = parseFloat(t.value) || 0; saveSetup(); return; }
+    if (t.dataset.set === "teamCount") { setup.teamCount = +t.value; saveSetup(); pushAll(); render(); return; }
     if (t.dataset.set === "cooldown") { setup.cooldown = Math.max(0, parseFloat(t.value) || 0); saveSetup(); return; }
     const card = t.closest("[data-qi]"); if (!card) return;
     const q = setup.questions[+card.dataset.qi];
