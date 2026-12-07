@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>End-of-Year Quiz</title>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.11.0/dist/mqtt.min.js"></script>
+<script>if(typeof mqtt==="undefined")document.write('<script src="https://cdn.jsdelivr.net/npm/mqtt@5.11.0/dist/mqtt.min.js"><\/script>')</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
 :root{
@@ -133,6 +134,12 @@ body.team{min-height:100vh;min-height:100dvh}
 .teampick{display:flex;flex-direction:column;gap:12px}
 .teampick button{font-size:1.4em;padding:1em;border-radius:16px;background:var(--c);border-color:var(--c);color:#fff;font-weight:800;display:flex;justify-content:space-between}
 .tm .foot{margin-top:auto;text-align:center;font-size:.85em}
+.tm .frame img{display:block;width:100%;max-height:44vh;object-fit:contain;border-radius:14px;background:#000}
+.tm .lv{display:flex;gap:6px;justify-content:center;margin-top:10px}.tm .lv i{width:28px;height:6px;border-radius:4px;background:var(--line)}.tm .lv i.on{background:var(--gold)}
+.tm .rk{display:flex;flex-direction:column;gap:8px;margin-top:12px;text-align:left}
+.tm .rk div{display:flex;justify-content:space-between;padding:10px 14px;border-radius:12px;background:var(--c);color:#fff;font-weight:800}
+.hostframe{margin:.6em 0;display:flex;justify-content:center;background:#000;border-radius:12px;overflow:hidden;min-height:60px}
+.hostframe img{display:block;max-width:100%;max-height:340px}
 .tm .foot button{background:none;border:0;color:var(--muted);text-decoration:underline}
 </style>
 </head>
@@ -146,7 +153,6 @@ body.team{min-height:100vh;min-height:100dvh}
    ?view=projector    -> projector screen (opened from the host panel)
    (no params) / ?room=CODE -> captain phone
    ===================================================================== */
-const PREFIX = "eoyquiz-v1-";
 const LEVELS = 5;
 const P = new URLSearchParams(location.search);
 const MODE = P.has("host") ? "control" : (P.get("view") === "projector" ? "projector" : "team");
@@ -208,6 +214,42 @@ function matchAnswer(guess, q) {
   return best;
 }
 
+/* ---------------- message bus (public MQTT brokers, no accounts) ----------------
+   Host and phones talk through two free public brokers at once, so if one is
+   slow or down the other carries the game. Nothing connects phone-to-laptop
+   directly, so it works on any Wi-Fi and on mobile data. */
+const BROKERS = ["wss://broker.hivemq.com:8884/mqtt", "wss://broker.emqx.io:8084/mqtt"];
+const NS = "eoyquiz-fb7k2q";
+const topicFor = room => NS + "/" + room;
+function makeBus(subs, onMsg, onStatus) {
+  const seen = new Set(), seenQ = [];
+  const clients = [];
+  if (typeof mqtt === "undefined") return null;
+  for (const url of BROKERS) {
+    let c;
+    try { c = mqtt.connect(url, {clientId: "eq_" + rid() + rid(), clean: true, connectTimeout: 8000, reconnectPeriod: 2500, keepalive: 20, protocolVersion: 4}); }
+    catch (e) { console.warn(e); continue; }
+    c.on("connect", () => { c.subscribe(subs(), {qos: 1}); onStatus(c); });
+    c.on("close", () => onStatus()); c.on("offline", () => onStatus()); c.on("error", () => {});
+    c.on("message", (topic, payload) => {
+      let d; try { d = JSON.parse(payload.toString()); } catch { return; }
+      if (!d || typeof d !== "object") return;
+      if (d.mid) { if (seen.has(d.mid)) return; seen.add(d.mid); seenQ.push(d.mid); if (seenQ.length > 500) seen.delete(seenQ.shift()); }
+      onMsg(topic, d);
+    });
+    clients.push(c);
+  }
+  return {
+    count: () => clients.filter(c => c.connected).length,
+    total: clients.length,
+    pub(topic, obj, retain = false, only = null) {
+      const msg = obj === "" ? "" : JSON.stringify({...obj, mid: rid() + rid()});
+      for (const c of (only ? [only] : clients)) if (c.connected) c.publish(topic, msg, {qos: 1, retain});
+    },
+    end() { for (const c of clients) { try { c.end(true); } catch {} } },
+  };
+}
+
 /* ---------------- IndexedDB (posters & clips live on the host laptop) ---------------- */
 const IDB = (() => {
   let dbp;
@@ -230,7 +272,7 @@ const REVEAL = {
 function drawReveal(cv, img, o, maxW, maxH) {
   const iw = img.naturalWidth, ih = img.naturalHeight, ar = iw / ih;
   let w = maxW, h = w / ar; if (h > maxH) { h = maxH; w = h * ar; }
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = o.dpr || Math.min(2, window.devicePixelRatio || 1);
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   cv.style.width = w + "px"; cv.style.height = h + "px"; cv.style.filter = "none";
   const c = cv.getContext("2d"), W = cv.width, H = cv.height;
@@ -301,10 +343,10 @@ function runControl() {
   let setup = load("eoy_setup") || defaultSetup();
   let play = load("eoy_play") || freshPlay();
   let tab = play.phase === "lobby" && play.qi < 0 ? "setup" : "play";
-  const conns = {};            // teamId -> DataConnection
-  const allConns = new Set();
+  const owner = {};            // teamId -> phone id that holds the team
+  const lastSeen = {};         // teamId -> last ping time
   const cool = {};             // teamId -> ms timestamp
-  let peer = null, peerStatus = "starting…";
+  let bus = null, busStatus = "starting…", busRoom = null;
   const bc = new BroadcastChannel("eoyquiz");
   let projWin = null;
 
@@ -324,61 +366,104 @@ function runControl() {
   }
   const saveSetup = () => save("eoy_setup", setup);
   const savePlay = () => save("eoy_play", play);
+  saveSetup(); savePlay();
 
   /* ----- networking ----- */
-  function startPeer() {
-    if (typeof Peer === "undefined") { peerStatus = "PeerJS failed to load (no internet?)"; refresh(); return; }
-    if (peer) { try { peer.destroy(); } catch {} }
-    peerStatus = "connecting to relay…"; refresh();
-    peer = new Peer(PREFIX + setup.room, {debug: 1});
-    peer.on("open", () => { peerStatus = "online"; refresh(); });
-    peer.on("connection", c => {
-      c.on("open", () => { allConns.add(c); c.send({t: "hello", teams: teamList()}); refresh(); });
-      c.on("data", d => onMsg(c, d));
-      c.on("close", () => { allConns.delete(c); if (c.team && conns[c.team] === c) delete conns[c.team]; pushAll(); });
-      c.on("error", () => {});
-    });
-    peer.on("disconnected", () => { peerStatus = "reconnecting…"; refresh(); setTimeout(() => { try { peer.reconnect(); } catch {} }, 1500); });
-    peer.on("error", e => {
-      if (e.type === "unavailable-id") { peerStatus = "room code still busy, retrying in 5 s…"; refresh(); setTimeout(startPeer, 5000); }
-      else if (e.type === "network" || e.type === "server-error" || e.type === "socket-error" || e.type === "socket-closed") { peerStatus = "network issue, retrying…"; refresh(); setTimeout(startPeer, 4000); }
-      else { console.warn("peer error", e.type, e); }
-    });
+  const isOnline = tid => !!owner[tid] && Date.now() - (lastSeen[tid] || 0) < 12000;
+  function busLabel() {
+    if (!bus) return typeof mqtt === "undefined" ? "game library failed to load (no internet?)" : "starting…";
+    const n = bus.count(); return n ? `online (${n}/${bus.total} servers)` : "connecting…";
   }
-  const teamList = () => setup.teams.map(t => ({...t, online: !!conns[t.id]}));
-  function onMsg(c, d) {
-    if (!d || typeof d !== "object") return;
-    if (d.t === "claim" && team(d.team)) {
-      const old = conns[d.team];
-      if (old && old !== c) { try { old.send({t: "kicked"}); } catch {} old.team = null; }
-      if (c.team && c.team !== d.team && conns[c.team] === c) delete conns[c.team];
-      c.team = d.team; conns[d.team] = c; pushAll();
+  function startBus() {
+    if (bus && busRoom !== setup.room) { bus.pub(topicFor(busRoom) + "/state", "", true); const old = bus; setTimeout(() => old.end(), 800); bus = null; }
+    if (bus) return;
+    busRoom = setup.room;
+    bus = makeBus(() => [topicFor(busRoom) + "/up"], onMsg, c => { busStatus = busLabel(); if (c) { publishState(c); if (frameMsg) bus.pub(topicFor(setup.room) + "/frame", frameMsg, true, c); } refresh(); });
+    busStatus = busLabel(); refresh();
+  }
+  const reply = (cid, obj) => { if (cid && bus) bus.pub(topicFor(setup.room) + "/c/" + cid, obj); };
+  function onMsg(topic, d) {
+    const cid = String(d.cid || "").slice(0, 40); if (!cid) return;
+    const tid = team(d.team) ? d.team : null;
+    if (d.t === "claim" && tid) {
+      if (owner[tid] && owner[tid] !== cid) reply(owner[tid], {t: "kicked"});
+      for (const k in owner) if (owner[k] === cid && k !== tid) delete owner[k];
+      owner[tid] = cid; lastSeen[tid] = Date.now(); pushAll();
     } else if (d.t === "release") {
-      if (c.team && conns[c.team] === c) delete conns[c.team]; c.team = null; pushAll();
-    } else if (d.t === "guess" && c.team) {
-      onGuess(c, String(d.text || "").slice(0, 80), d.qi);
+      for (const k in owner) if (owner[k] === cid) delete owner[k]; pushAll();
+    } else if (d.t === "ping" && tid) {
+      if (!owner[tid]) { owner[tid] = cid; lastSeen[tid] = Date.now(); pushAll(); }
+      else if (owner[tid] === cid) { const was = isOnline(tid); lastSeen[tid] = Date.now(); if (!was) pushAll(); }
+      else reply(cid, {t: "kicked"});
+    } else if (d.t === "guess" && tid) {
+      if (!owner[tid]) owner[tid] = cid;
+      if (owner[tid] !== cid) { reply(cid, {t: "kicked"}); return; }
+      lastSeen[tid] = Date.now();
+      onGuess(tid, cid, String(d.text || "").slice(0, 80), d.qi);
     }
   }
-  function teamState(tid) {
-    const q = curQ(), w = play.winner && team(play.winner);
-    return { t: "state", phase: play.phase, qi: play.qi, total: N(), kind: q?.kind, label: q?.label || "", level: play.level,
-      open: play.phase === "open", done: play.done, winner: w ? {id: w.id, name: w.name, color: w.color} : null, winPts: play.winPts,
-      answer: play.done && q ? (q.answers[0] || "") : null, score: scores()[tid] || 0,
-      coolMs: Math.max(0, (cool[tid] || 0) - Date.now()), singoff: play.singoff ? play.singoff.teams : null, teams: teamList() };
+  setInterval(() => { // refresh online dots when a phone goes quiet
+    const sig = setup.teams.map(t => isOnline(t.id) ? 1 : 0).join("");
+    if (sig !== onlineSig) { onlineSig = sig; pushAll(); }
+    const lbl = busLabel(); if (lbl !== busStatus) { busStatus = lbl; refresh(); }
+  }, 3000);
+  let onlineSig = "";
+  function phoneState() {
+    const q = curQ(), w = play.winner && team(play.winner), sc = scores(), now = Date.now(), cl = {};
+    setup.teams.forEach(t => cl[t.id] = Math.max(0, (cool[t.id] || 0) - now));
+    return { t: "state", room: setup.room, phase: play.phase, qi: play.qi, total: N(), kind: q?.kind, label: q?.label || "", level: play.level,
+      open: play.phase === "open", done: play.done, winner: w ? {id: w.id, name: w.name, color: w.color} : null, winPts: play.winPts, ptsNow: setup.points[play.level - 1] ?? 0, levels: LEVELS,
+      answer: play.done && q ? (q.answers[0] || "") : null, cool: cl, singoff: play.singoff ? play.singoff.teams : null,
+      teams: setup.teams.map(t => ({id: t.id, name: t.name, color: t.color, online: isOnline(t.id), owner: owner[t.id] || null, score: sc[t.id] || 0})) };
   }
-  function onGuess(c, text, qi) {
-    const tid = c.team, now = Date.now();
-    if (play.phase !== "open" || qi !== play.qi) { c.send({t: "result", closed: true}); return; }
-    if (cool[tid] && now < cool[tid]) { c.send({t: "result", cooldown: cool[tid] - now}); return; }
+  function publishState(only) { if (bus) bus.pub(topicFor(setup.room) + "/state", phoneState(), true, only || null); }
+
+  /* ----- the picture players see (sent to phones at each reveal step) ----- */
+  let frameKey = "", frameUrl = null, frameMsg = null;
+  async function renderFrame(q, level, full) {
+    const img = await getImg(q.id); if (!img) return null;
+    const cv = document.createElement("canvas"), mode = q.kind === "song" ? "none" : q.reveal;
+    drawReveal(cv, img, {mode, level, full, fx: q.fx, fy: q.fy, seed: q.id, dpr: 1}, 480, 480);
+    if (!full && mode === "blur") { // bake the blur into the pixels (phones get no sharp copy)
+      const px = REVEAL.blur[Math.max(1, Math.min(LEVELS, level)) - 1] * (cv.width / 800) * 1.6;
+      const f = Math.max(1, px), sm = document.createElement("canvas");
+      sm.width = Math.max(1, Math.round(cv.width / f)); sm.height = Math.max(1, Math.round(cv.height / f));
+      const sc = sm.getContext("2d"); sc.imageSmoothingQuality = "high"; sc.drawImage(cv, 0, 0, sm.width, sm.height);
+      const c = cv.getContext("2d"); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high"; c.clearRect(0, 0, cv.width, cv.height); c.drawImage(sm, 0, 0, cv.width, cv.height);
+    }
+    return cv.toDataURL("image/jpeg", 0.72);
+  }
+  async function publishFrame() {
+    const q = curQ();
+    let key = "none", data = null;
+    if (q && ["open", "done", "singoff", "ranking"].includes(play.phase)) {
+      const full = play.done, show = q.hasImage && (q.kind === "movie" || full);
+      if (show) key = [q.id, full ? "full" : play.level, q.reveal, q.fx, q.fy].join("|");
+      else key = "none|" + q.id;
+      if (key === frameKey) return;
+      frameKey = key;
+      if (show) data = await renderFrame(q, play.level, full);
+      if (frameKey !== key) return; // a newer step started meanwhile
+    } else { if (key === frameKey) return; frameKey = key; }
+    frameUrl = data;
+    frameMsg = {t: "frame", qi: play.qi, key, img: data};
+    if (bus) bus.pub(topicFor(setup.room) + "/frame", frameMsg, true);
+    if (tab === "play") render();
+  }
+  function onGuess(tid, cid, text, qi) {
+    const now = Date.now();
+    if (play.phase !== "open" || qi !== play.qi) { reply(cid, {t: "result", closed: true}); return {closed: true}; }
+    if (cool[tid] && now < cool[tid]) { reply(cid, {t: "result", cooldown: cool[tid] - now}); return {cooldown: true}; }
     const q = curQ(), m = matchAnswer(text, q);
-    play.guesses.unshift({team: tid, text, ok: m.ok, sim: m.sim, at: now - play.qStart, level: play.level});
-    if (m.ok) { win(tid); c.send({t: "result", ok: true}); }
+    play.guesses.unshift({team: tid, text, ok: m.ok, sim: m.sim, at: now - play.qStart, level: play.level, test: !cid});
+    if (m.ok) { win(tid); reply(cid, {t: "result", ok: true}); }
     else {
       cool[tid] = now + setup.cooldown * 1000;
-      c.send({t: "result", ok: false, close: m.sim >= .7, cooldown: setup.cooldown * 1000});
+      reply(cid, {t: "result", ok: false, close: m.sim >= .7, cooldown: setup.cooldown * 1000});
       bc.postMessage({t: "wrong", team: tid});
-      savePlay(); refresh();
+      pushAll();
     }
+    return m;
   }
 
   /* ----- projector sync ----- */
@@ -387,13 +472,14 @@ function runControl() {
     return { t: "state", phase: play.phase, qi: play.qi, total: N(), level: play.level, points: setup.points, done: play.done,
       q: q ? {id: q.id, kind: q.kind, label: q.label, reveal: q.reveal, fx: q.fx, fy: q.fy, hasImage: q.hasImage, answer: q.answers[0] || "?", clip: q.clips[play.level - 1]} : null,
       winner: play.winner, winPts: play.winPts, singoff: play.singoff, playing: audio.playing,
-      teams: setup.teams.map(t => ({...t, score: sc[t.id], delta: dl[t.id], online: !!conns[t.id]})),
-      room: setup.room, joinUrl: joinUrl(), peerOk: peerStatus === "online" };
+      teams: setup.teams.map(t => ({...t, score: sc[t.id], delta: dl[t.id], online: isOnline(t.id)})),
+      room: setup.room, joinUrl: joinUrl() };
   }
   function pushAll() {
     savePlay();
     bc.postMessage(projState());
-    for (const c of allConns) { try { c.send(c.team ? teamState(c.team) : {t: "hello", teams: teamList()}); } catch {} }
+    publishState();
+    publishFrame();
     refresh();
   }
   bc.onmessage = e => { if (e.data && e.data.t === "hello") bc.postMessage(projState()); };
@@ -480,7 +566,7 @@ function runControl() {
       const data = JSON.parse(await file.text());
       if (!data.setup || !Array.isArray(data.setup.questions)) throw new Error("not a quiz file");
       for (const [k, v] of Object.entries(data.media || {})) await IDB.put(k, await (await fetch(v)).blob());
-      setup = data.setup; saveSetup(); imgCache.clear(); toast("Game imported ✓"); startPeer(); render();
+      setup = data.setup; saveSetup(); imgCache.clear(); toast("Game imported ✓"); startBus(); render();
     } catch (e) { toast("Import failed: " + e.message); }
   }
 
@@ -497,8 +583,8 @@ function runControl() {
         <h1>🎄 Quiz host</h1>
         <div class="tabs row"><button data-act="tab" data-v="setup" class="${tab === "setup" ? "active" : ""}">Setup</button><button data-act="tab" data-v="play" class="${tab === "play" ? "active" : ""}">Play</button></div>
         <span class="chip">Room <b style="color:var(--gold);letter-spacing:.1em">${esc(setup.room)}</b></span>
-        <span class="chip"><span class="dot ${peerStatus === "online" ? "on" : ""}"></span>${esc(peerStatus)}</span>
-        ${setup.teams.map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${conns[t.id] ? "on" : ""}"></span>${esc(t.name)}</span>`).join("")}
+        <span class="chip"><span class="dot ${bus && bus.count() ? "on" : ""}"></span>${esc(busStatus)}</span>
+        ${setup.teams.map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span>${esc(t.name)}</span>`).join("")}
         <span style="flex:1"></span>
         <button data-act="projector" class="primary">📽 Open projector window</button>`;
   }
@@ -521,6 +607,7 @@ function runControl() {
           <div class="bigq">Q${play.qi + 1}/${N()} · ${isSong ? "🎵 Song" : "🎬 Movie / Series"} ${esc(q.label)}</div>
           <div class="row"><span class="muted">phase:</span><b>${esc(ph)}</b></div>
         </div>
+        ${frameUrl ? `<div class="hostframe"><img src="${frameUrl}" alt="What the phones show"></div><div class="muted" style="font-size:.8em;text-align:center">↑ what the teams see on their phones</div>` : (q.kind === "movie" && !q.hasImage ? `<div class="answer-box" style="background:#3a2a10;border-color:#6b4c1a;color:#ffd99a;margin:.6em 0">⚠ No poster loaded for this question (Setup tab)</div>` : "")}
         <div class="answer-box" style="margin:.7em 0">Answer (only you see this): <b>${esc(q.answers.join("  ·  ") || "⚠ no answer set")}</b></div>
         <div class="row"><span class="muted">Reveal level</span><span class="levels">${Array.from({length: LEVELS}, (_, i) => `<span class="${i < play.level ? "on" : ""}"></span>`).join("")}</span>
           <b>${play.level}/${LEVELS}</b><span class="muted">· now worth</span><b>${ptsNow} pts</b>${isSong ? `<span class="muted">· clip ${q.clips[play.level - 1]} s</span>` : ""}</div>
@@ -541,7 +628,7 @@ function runControl() {
         <div class="log">${play.guesses.length ? play.guesses.map((g, i) => {
           const t = team(g.team);
           return `<div class="g ${g.ok ? "ok" : ""}"><span class="t">${fmt(g.at / 1000)}s</span><span class="chip" style="border-color:${esc(t?.color)}">${esc(t?.name)}</span>
-            <span class="tx">${esc(g.text)}</span><span class="muted">${Math.round(g.sim * 100)}%</span>${g.ok ? "✅" : `❌ ${!play.winner ? `<button class="small" data-act="accept" data-i="${i}">Accept</button>` : ""}`}</div>`;
+            <span class="tx">${esc(g.text)}${g.test ? ' <span class="muted">(test)</span>' : ""}</span><span class="muted">${Math.round(g.sim * 100)}%</span>${g.ok ? "✅" : `❌ ${!play.winner ? `<button class="small" data-act="accept" data-i="${i}">Accept</button>` : ""}`}</div>`;
         }).join("") : `<span class="muted">No guesses yet.</span>`}</div>
       </div>`;
     }
@@ -549,7 +636,7 @@ function runControl() {
     return `<div class="grid2">${main}
       <div style="display:flex;flex-direction:column;gap:1.2em">
         <div class="card"><h3>Scores</h3>
-          ${setup.teams.map(t => `<div class="score-row"><span class="dot ${conns[t.id] ? "on" : ""}"></span><span class="nm" style="color:${esc(t.color)}">${esc(t.name)}</span>
+          ${setup.teams.map(t => `<div class="score-row"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span><span class="nm" style="color:${esc(t.color)}">${esc(t.name)}</span>
             <button class="small" data-act="pts" data-team="${t.id}" data-v="-1">−1</button>
             <input type="number" step="0.5" style="width:4.5em" data-pts-in="${t.id}" placeholder="±">
             <button class="small" data-act="ptsin" data-team="${t.id}">Add</button>
@@ -557,6 +644,10 @@ function runControl() {
             <span class="sc">${fmt(sc[t.id])}</span></div>`).join("")}
           <p class="muted" style="margin:.6em 0 0;font-size:.85em">Manual points are added instantly and show on the ranking.</p>
         </div>
+        <div class="card"><h3>🧪 Test without phones</h3>
+          <div class="row"><select data-test-team>${setup.teams.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
+          <input data-test-guess placeholder="type a guess as that team" style="flex:1;min-width:8em"><button data-act="testguess">Send</button></div>
+          <p class="muted" style="font-size:.85em;margin:.5em 0 0">Goes through exactly the same checks as a phone, so you can rehearse the whole flow alone.</p></div>
         <div class="card"><h3>Navigation</h3><div class="row">${jump}${tbtn("lobby", "Lobby screen")}</div>
           <p class="muted" style="font-size:.85em">Keyboard: <b>Space</b> start / reveal more · <b>R</b> ranking · <b>N</b> next · <b>P</b> replay clip</p></div>
       </div></div>`;
@@ -664,8 +755,17 @@ function runControl() {
       case "next": next(); break;
       case "lobby": toLobby(); break;
       case "pts": manual(b.dataset.team, +b.dataset.v); break;
+      case "testguess": {
+        const inp = app.querySelector("[data-test-guess]"), tid = app.querySelector("[data-test-team]").value;
+        if (!inp.value.trim()) break;
+        const r = onGuess(tid, null, inp.value.trim(), play.qi);
+        if (r.closed) toast("Question isn't open — press Start first");
+        else if (r.cooldown) toast("That team is in its cooldown — wait a moment");
+        else if (!r.ok) toast(`❌ Rejected (${Math.round(r.sim * 100)}% close)`);
+        break;
+      }
       case "ptsin": { const inp = app.querySelector(`[data-pts-in="${b.dataset.team}"]`); manual(b.dataset.team, parseFloat(inp.value) || 0); break; }
-      case "newroom": if (confirm("New room code? Connected phones will need to rejoin.")) { setup.room = newRoom(); saveSetup(); startPeer(); render(); } break;
+      case "newroom": if (confirm("New room code? Connected phones will need to rejoin.")) { setup.room = newRoom(); saveSetup(); startBus(); render(); } break;
       case "export": exportGame(); break;
       case "resetscores": if (confirm("Reset all scores and go back to the lobby?")) { stopAudio(); play = freshPlay(); pushAll(); } break;
       case "addq": setup.questions.push(makeQ({kind: b.dataset.kind})); saveSetup(); render(); break;
@@ -709,6 +809,7 @@ function runControl() {
     }
   });
   document.addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target.matches("[data-test-guess]")) { app.querySelector('[data-act="testguess"]').click(); return; }
     if (tab !== "play" || e.target.matches("input,textarea,select")) return;
     const k = e.key.toLowerCase();
     if (k === " ") { e.preventDefault(); if (play.phase === "intro") startQ(); else if (play.phase === "open") more(); }
@@ -716,10 +817,9 @@ function runControl() {
     else if (k === "n" && play.done && play.phase !== "singoff") next();
     else if (k === "p" && curQ()?.kind === "song") playClip(curQ(), curQ().clips[play.level - 1]);
   });
-  setInterval(() => { if (tab === "play" && play.phase === "open") { /* keep connection dots fresh */ } }, 5000);
-  window.addEventListener("beforeunload", () => { try { peer && peer.destroy(); } catch {} });
 
-  render(); startPeer();
+
+  render(); startBus();
   setTimeout(() => bc.postMessage(projState()), 300);
 }
 
@@ -824,43 +924,48 @@ function runProjector() {
    ===================================================================== */
 function runTeam() {
   let room = (P.get("room") || load("eoy_room") || "").toUpperCase();
-  let myTeam = room ? load("eoy_team_" + room) : null;
-  let peer = null, conn = null, connState = "idle", teams = [], S = null, fb = {text: "", cls: ""}, coolUntil = 0, kicked = false, draft = "";
-  let retryT = null, wake = null;
+  let bus = null, busRoom = null, connState = "idle", teams = [], S = null, fb = {text: "", cls: ""}, coolUntil = 0, kicked = false, draft = "";
+  let wake = null, noRoomT = null, claimAt = 0, frame = null, shownKey = "";
+  // Per-tab identity, so two tabs on one computer can play as two different teams while testing.
+  const ss = { get: k => { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+  let cid = ss.get("eoy_cid"); if (!cid) { cid = "p" + rid() + rid(); ss.set("eoy_cid", cid); }
+  let myTeam = room ? ss.get("eoy_team_" + room) : null;
 
-  const send = d => { try { conn && conn.open && conn.send(d); } catch {} };
+  const send = d => { if (bus && room) bus.pub(topicFor(room) + "/up", {...d, cid, team: d.team || myTeam}); };
   function connect() {
     if (!room) { render(); return; }
-    if (typeof Peer === "undefined") { connState = "nolib"; render(); return; }
-    if (!peer || peer.destroyed) {
-      peer = new Peer({debug: 1});
-      peer.on("open", dial);
-      peer.on("error", e => { connState = e.type === "peer-unavailable" ? "noroom" : "error"; render(); retry(3500); });
-      peer.on("disconnected", () => { try { peer.reconnect(); } catch {} });
-      connState = "connecting"; render();
-    } else if (peer.open) dial();
+    if (typeof mqtt === "undefined") { connState = "nolib"; render(); return; }
+    if (bus && busRoom === room) return;
+    if (bus) bus.end();
+    busRoom = room; S = null; connState = "connecting"; render();
+    bus = makeBus(() => [topicFor(room) + "/state", topicFor(room) + "/frame", topicFor(room) + "/c/" + cid], onData, () => {
+      if (!bus) return;
+      if (bus.count() && connState === "connecting") {
+        connState = "waiting"; render();
+        clearTimeout(noRoomT); noRoomT = setTimeout(() => { if (!S) { connState = "noroom"; render(); } }, 7000);
+      }
+      if (!bus.count() && connState === "ok") { connState = "lost"; render(); }
+      if (bus.count() && connState === "lost") { connState = S ? "ok" : "waiting"; render(); }
+      if (bus.count() && myTeam) send({t: "ping"});
+    });
   }
-  function dial() {
-    if (conn && conn.open) return;
-    connState = "connecting"; render();
-    conn = peer.connect(PREFIX + room, {reliable: true});
-    conn.on("open", () => { connState = "ok"; if (myTeam) send({t: "claim", team: myTeam}); render(); });
-    conn.on("data", onData);
-    conn.on("close", () => { connState = "lost"; render(); retry(1500); });
-  }
-  function retry(ms) { clearTimeout(retryT); retryT = setTimeout(connect, ms); }
-  setInterval(() => { if (room && !(conn && conn.open)) connect(); }, 6000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (!(conn && conn.open)) connect(); askWake(); } });
+  setInterval(() => { if (bus && myTeam && S) send({t: "ping"}); }, 4000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (myTeam) send({t: "ping"}); askWake(); } });
   async function askWake() { try { if ("wakeLock" in navigator && !wake) { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => wake = null); } } catch {} }
 
-  function onData(d) {
-    if (!d) return;
-    if (d.t === "hello") { teams = d.teams || []; if (myTeam && !teams.find(t => t.id === myTeam)) myTeam = null; render(); }
-    else if (d.t === "state") {
+  function onData(topic, d) {
+    if (d.t === "frame") { frame = d; render(); return; }
+    if (d.t === "state") {
+      if (d.room && d.room !== room) return;
       const newQ = !S || S.qi !== d.qi || (S.phase !== "open" && d.phase === "open");
-      S = d; teams = d.teams || teams;
+      const me = (d.teams || []).find(t => t.id === myTeam);
+      d.score = me ? me.score : 0;
+      S = d; teams = d.teams || [];
+      if (myTeam && !me) myTeam = null;
+      if (myTeam && me && me.owner && me.owner !== cid && Date.now() - claimAt > 4000) { kicked = true; myTeam = null; ss.set("eoy_team_" + room, null); }
       if (newQ) { fb = {text: "", cls: ""}; draft = ""; }
-      coolUntil = Date.now() + (d.coolMs || 0);
+      if (myTeam && d.cool) coolUntil = Math.max(coolUntil, Date.now() + (d.cool[myTeam] || 0));
+      if (connState !== "ok") { connState = "ok"; clearTimeout(noRoomT); if (myTeam) send({t: "ping"}); }
       render();
     }
     else if (d.t === "result") {
@@ -870,23 +975,28 @@ function runTeam() {
       else { coolUntil = Date.now() + (d.cooldown || 0); fb = {text: d.close ? "🔥 So close! Not quite…" : "❌ Not it", cls: "bad"}; if (navigator.vibrate) navigator.vibrate(120); }
       render();
     }
-    else if (d.t === "kicked") { kicked = true; myTeam = null; save("eoy_team_" + room, null); render(); }
+    else if (d.t === "kicked") { kicked = true; myTeam = null; ss.set("eoy_team_" + room, null); render(); }
   }
 
+  function rankHtml(final) {
+    const ts = [...(S.teams || [])].sort((a, b) => b.score - a.score);
+    return `<div class="rk">${ts.map((t, i) => `<div style="--c:${esc(t.color)}"><span>${["🥇", "🥈", "🥉"][i] || i + 1} ${esc(t.name)}${t.id === myTeam ? " (you)" : ""}</span><span>${fmt(t.score)}</span></div>`).join("")}</div>`;
+  }
   function statusHtml() {
     if (!S) return `<span class="big">You're in! 🎉</span>Waiting for the host…`;
     const me = teams.find(t => t.id === myTeam);
     switch (S.phase) {
       case "lobby": return `<span class="big">You're in! 🎉</span>Look at the big screen — the game starts soon.`;
       case "intro": return `<span class="big">Question ${S.qi + 1} is coming</span>${S.kind === "song" ? "🎵 Song" : "🎬 Movie / Series"} ${esc(S.label)} — get ready!`;
-      case "open": return `<span class="big">Question ${S.qi + 1} — guess!</span>${S.kind === "song" ? "🎵 Name the song" : "🎬 Name the movie / series"}`;
+      case "open": return `<span class="big">Question ${S.qi + 1} — guess!</span>${S.kind === "song" ? "🎵 Listen and name the song" : "🎬 Name the movie / series"} · worth <b>${fmt(S.ptsNow)}</b> pts
+        <div class="lv">${Array.from({length: S.levels || 5}, (_, i) => `<i class="${i < S.level ? "on" : ""}"></i>`).join("")}</div>`;
       case "done":
         if (S.winner && S.winner.id === myTeam) return `<span class="big">🎉 You got it! +${fmt(S.winPts)}</span>${esc(S.answer)}`;
         if (S.winner) return `<span class="big" style="color:${esc(S.winner.color)}">${esc(S.winner.name)} got it</span>It was: <b>${esc(S.answer)}</b>`;
         return `<span class="big">Nobody got it</span>It was: <b>${esc(S.answer)}</b>`;
       case "singoff": return S.singoff && S.singoff.includes(myTeam) ? `<span class="big">🎤 Sing-off!</span>Your team can sing for bonus points — go!` : `<span class="big">🎤 Sing-off</span>The other teams are singing. Enjoy 😄`;
-      case "ranking": return `<span class="big">🏆 Ranking</span>Check the big screen. You have <b>${fmt(S.score)}</b> pts.`;
-      case "final": return `<span class="big">🏁 Game over!</span>Your team finished with <b>${fmt(S.score)}</b> pts.`;
+      case "ranking": return `<span class="big">🏆 Ranking</span>After question ${S.qi + 1} of ${S.total}${rankHtml()}`;
+      case "final": return `<span class="big">🏁 Final results</span>${rankHtml(true)}`;
     }
     return "";
   }
@@ -899,17 +1009,18 @@ function runTeam() {
         <div class="guess"><input id="rc" maxlength="200" autocapitalize="characters" autocomplete="off" placeholder="ABCD" style="text-align:center;letter-spacing:.3em;text-transform:uppercase">
         <button class="primary" data-act="room">Join</button></div>`;
     } else if (connState !== "ok") {
-      const msg = {connecting: "Connecting…", lost: "Connection lost — reconnecting…", noroom: `Room <b>${esc(room)}</b> not found. Is the host screen open?`, error: "Connection problem — retrying…", nolib: "Couldn't load the game library. Check your internet.", idle: "Starting…"}[connState] || "Connecting…";
+      const msg = {connecting: "Connecting to the game server…", waiting: `Looking for room <b>${esc(room)}</b>…`, lost: "Connection lost — reconnecting…", noroom: `Room <b>${esc(room)}</b> not found.<br>Check the 4-letter code on the big screen, and that the host page is open.`, nolib: "Couldn't load the game. Check your internet and reload.", idle: "Starting…"}[connState] || "Connecting…";
       html = `<h1>🎄 Quiz captain</h1><div class="status">${msg}</div><button class="primary" data-act="changeroom" style="font-size:1.2em;padding:.8em;border-radius:14px">Change room code</button>`;
     } else if (!myTeam) {
       html = `<h1>🎄 Pick your team</h1>${kicked ? `<div class="status">Another phone took over your team. Pick again.</div>` : ""}
-        <div class="teampick">${teams.map(t => `<button data-act="team" data-team="${t.id}" style="--c:${esc(t.color)}"><span>${esc(t.name)}</span><span>${t.online ? "📱 taken" : ""}</span></button>`).join("")}</div>
+        <div class="teampick">${teams.map(t => `<button data-act="team" data-team="${t.id}" style="--c:${esc(t.color)}"><span>${esc(t.name)}</span><span>${t.online && t.owner !== cid ? "📱 taken" : ""}</span></button>`).join("")}</div>
         <p class="muted" style="text-align:center">One phone per team — the captain types the answers.</p>`;
     } else {
       // Playing screen: build the skeleton once, then only update its parts,
       // so the phone keyboard never closes while the captain is typing.
       if (!document.getElementById("g")) {
-        app.innerHTML = `<div class="tm"><div class="bar" id="tbar"></div><div class="status" id="tstatus"></div>
+        shownKey = "";
+        app.innerHTML = `<div class="tm"><div class="bar" id="tbar"></div><div class="status" id="tstatus"></div><div class="frame" id="tframe"></div>
           <div class="guess" id="tguess"><input id="g" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Type your answer…" enterkeyhint="send">
           <button class="primary" data-act="send" id="tsend">Send</button></div>
           <div class="fb" id="tfb"></div><div class="foot"><button data-act="switch">Switch team</button></div></div>`;
@@ -933,6 +1044,10 @@ function runTeam() {
     if (!open && g.value) { g.value = ""; draft = ""; }
     const cd = Math.max(0, coolUntil - Date.now()), btn = document.getElementById("tsend");
     btn.disabled = cd > 0; btn.textContent = cd > 0 ? `Wait ${Math.ceil(cd / 1000)}s` : "Send";
+    const fr = document.getElementById("tframe");
+    const showFrame = frame && frame.img && S && frame.qi === S.qi && ["open", "done", "singoff"].includes(S.phase);
+    const want = showFrame ? frame.key : "";
+    if (want !== shownKey) { shownKey = want; fr.innerHTML = showFrame ? `<img alt="">` : ""; if (showFrame) fr.firstChild.src = frame.img; }
     const f = document.getElementById("tfb");
     f.className = "fb " + fb.cls; f.textContent = open || (S && S.phase === "done") ? fb.text : "";
   }
@@ -946,10 +1061,10 @@ function runTeam() {
   app.addEventListener("click", e => {
     const b = e.target.closest("[data-act]"); if (!b) return; askWake();
     switch (b.dataset.act) {
-      case "room": { const raw = document.getElementById("rc").value.trim(); const mm = raw.match(/room=([A-Za-z]{4})/); const v = (mm ? mm[1] : raw).toUpperCase(); if (/^[A-Z]{4}$/.test(v)) { room = v; save("eoy_room", room); myTeam = load("eoy_team_" + room); connect(); } break; }
-      case "changeroom": room = ""; save("eoy_room", ""); try { peer && peer.destroy(); } catch {} peer = null; conn = null; connState = "idle"; render(); break;
-      case "team": myTeam = b.dataset.team; kicked = false; save("eoy_team_" + room, myTeam); send({t: "claim", team: myTeam}); render(); break;
-      case "switch": send({t: "release"}); myTeam = null; save("eoy_team_" + room, null); render(); break;
+      case "room": { const raw = document.getElementById("rc").value.trim(); const mm = raw.match(/room=([A-Za-z]{4})/); const v = (mm ? mm[1] : raw).toUpperCase(); if (/^[A-Z]{4}$/.test(v)) { room = v; save("eoy_room", room); myTeam = ss.get("eoy_team_" + room); connect(); } else toast("The code is 4 letters, e.g. ABCD"); break; }
+      case "changeroom": room = ""; save("eoy_room", ""); if (bus) bus.end(); bus = null; busRoom = null; S = null; connState = "idle"; render(); break;
+      case "team": myTeam = b.dataset.team; kicked = false; claimAt = Date.now(); ss.set("eoy_team_" + room, myTeam); send({t: "claim", team: myTeam}); if (S) { const me = S.teams.find(t => t.id === myTeam); if (me) me.owner = cid; } render(); break;
+      case "switch": send({t: "release"}); myTeam = null; ss.set("eoy_team_" + room, null); render(); break;
       case "send": submit(); break;
     }
   });
