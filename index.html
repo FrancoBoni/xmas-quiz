@@ -154,6 +154,7 @@ body.team{min-height:100vh;min-height:100dvh}
    (no params) / ?room=CODE -> captain phone
    ===================================================================== */
 const LEVELS = 5;
+const APP_VERSION = "v10 · 7 dic 23:25"; // shown on screen so you can tell which upload is live
 const P = new URLSearchParams(location.search);
 const MODE = P.has("host") ? "control" : (P.get("view") === "projector" ? "projector" : "team");
 document.body.className = MODE;
@@ -321,7 +322,7 @@ function drawReveal(cv, img, o, maxW, maxH) {
     cv.style.filter = `blur(${REVEAL.blur[L] * (w / 800)}px)`;
   }
 }
-const KIND = {movie: {icon: "🎬", label: "Película / Serie"}, song: {icon: "🎵", label: "Canción"}, phrase: {icon: "✍️", label: "Completá la frase"}, number: {icon: "🔢", label: "El número más cercano"}};
+const KIND = {movie: {icon: "🎬", label: "Las quiero ver en mesa"}, song: {icon: "🎵", label: "Canción"}, phrase: {icon: "✍️", label: "Te la dejo picando"}, number: {icon: "🔢", label: "Hay que confiar, porque si no confiás, no hay confianza"}};
 const PHASE_ES = {lobby: "espera", intro: "presentación", open: "abierta", done: "terminada", singoff: "bonus", ranking: "ranking", final: "final"};
 const kindIcon = k => (KIND[k] || KIND.movie).icon;
 const kindLabel = k => (KIND[k] || KIND.movie).icon + " " + (KIND[k] || KIND.movie).label;
@@ -453,13 +454,30 @@ function runControl() {
     const lbl = busLabel(); if (lbl !== busStatus) { busStatus = lbl; refresh(); }
   }, 3000);
   let onlineSig = "";
+  // How each kind of question scores, shown on the waiting screen (built from the questions in this game)
+  function rules() {
+    const out = [], seen = new Set();
+    for (const q of setup.questions) {
+      if (seen.has(q.kind) || !KIND[q.kind] || !(q.answers || []).length) continue; // skip empty slots
+      seen.add(q.kind);
+      const pts = qPoints(q), one = +q.numPts || pts[0], cd = qCool(q);
+      let how;
+      if (q.kind === "movie") how = `La imagen se va destapando de a una pieza. El primero que acierta se lleva los puntos, y cuanto antes, mejor: <b>${pts.map(fmt).join(" · ")}</b>. Si le errás, esperás ${fmt(cd)} s para volver a probar.`;
+      else if (q.kind === "song") how = `Escuchan un pedacito de la canción, cada vez más largo. Cuanto antes acierten, más puntos: <b>${pts.map(fmt).join(" · ")}</b>.`;
+      else if (q.kind === "phrase") how = `Les tiro el principio de una frase y ustedes la terminan. El primero que acierta se lleva <b>${fmt(one)}</b>. Si le errás, esperás ${fmt(cd)} s.`;
+      else how = `Una sola respuesta por equipo, sin vuelta atrás. El que más se acerca se lleva <b>${fmt(one)}</b>; si empatan, se reparten.`;
+      out.push({kind: q.kind, icon: KIND[q.kind].icon, name: KIND[q.kind].label, how});
+    }
+    return out;
+  }
+  function rulesHtml() { return rules().map(r => `<div style="margin:.7em 0;text-align:left"><b>${r.icon} ${esc(r.name)}</b><br><span style="font-size:.92em">${r.how}</span></div>`).join(""); }
   function phoneState() {
     const q = curQ(), w = play.winner && team(play.winner), sc = scores(), now = Date.now(), cl = {};
     TEAMS().forEach(t => cl[t.id] = Math.max(0, (cool[t.id] || 0) - now));
     return { t: "state", room: setup.room, phase: play.phase, qi: play.qi, total: N(), kind: q?.kind, label: q?.label || "", level: play.level,
       open: play.phase === "open", done: play.done, winner: w ? {id: w.id, name: w.name, color: w.color} : null, winPts: play.winPts, ptsNow: q && q.kind === "phrase" ? (+q.numPts || qPoints(curQ())[0]) : (qPoints(curQ())[play.level - 1] ?? 0), levels: q && q.kind === "phrase" ? 0 : LEVELS,
       answer: play.done && q ? (q.answers[0] || "") : null, cool: cl,
-      locked: Object.keys(play.locks || {}), prompt: q ? (q.prompt || "") : "", numResults: play.done ? play.numResults : null, winners: play.done ? play.winners : [], numPts: q ? (+q.numPts || qPoints(curQ())[0]) : 0, singoff: play.singoff ? play.singoff.teams : null,
+      rules: play.phase === "lobby" ? rules() : null, locked: Object.keys(play.locks || {}), prompt: q ? (q.prompt || "") : "", numResults: play.done ? play.numResults : null, winners: play.done ? play.winners : [], numPts: q ? (+q.numPts || qPoints(curQ())[0]) : 0, singoff: play.singoff ? play.singoff.teams : null,
       teams: TEAMS().map(t => ({id: t.id, name: t.name, color: t.color, online: isOnline(t.id), owner: owner[t.id] || null, score: sc[t.id] || 0})) };
   }
   function publishState(only) { if (bus) bus.pub(topicFor(setup.room) + "/state", phoneState(), true, only || null); }
@@ -650,7 +668,7 @@ function runControl() {
   }
   function renderTop() {
     app.querySelector("#ctop").innerHTML = `
-        <h1>🎄 Quiz · Anfitrión</h1>
+        <h1>🎄 Quiz · Anfitrión <span class="muted" style="font-size:.6em;font-weight:500">${APP_VERSION}</span></h1>
         <span class="chip">Sala <b style="color:var(--gold);letter-spacing:.1em">${esc(setup.room)}</b></span>
         <span class="chip"><span class="dot ${bus && bus.count() ? "on" : ""}"></span>${esc(busStatus)}</span>
         ${tab === "play" ? TEAMS().map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span>${esc(t.name)}</span>`).join("") : ""}
@@ -690,6 +708,7 @@ function runControl() {
         <div style="font-size:3.2em;font-weight:900;letter-spacing:.2em;color:var(--gold);margin:.1em 0 .4em">${esc(setup.room)}</div>
         <div class="row" style="margin-bottom:.8em">${TEAMS().map(t => `<span class="chip" style="border-color:${esc(t.color)}"><span class="dot ${isOnline(t.id) ? "on" : ""}"></span>${esc(t.name)} ${isOnline(t.id) ? "✓ conectado" : "· esperando…"}</span>`).join("")}</div>
         <p class="muted" style="margin:0 0 .4em">${ready}/${TEAMS().length} conectados. Podés empezar igual cuando quieras.</p>
+        <details style="margin:.6em 0"><summary class="muted" style="cursor:pointer">Lo que ven los celulares mientras esperan (cómo se juega)</summary>${rulesHtml()}</details>
         ${location.protocol === "file:" ? `<p class="answer-box" style="background:#3a2a10;border-color:#6b4c1a;color:#ffd99a">Estás usando un archivo local. Los celulares necesitan el link de GitHub Pages.</p>` : ""}
         <div class="btnbar">${tbtn("goto", play.qi < 0 ? "▶ Empezar" : "▶ Retomar la pregunta " + (play.qi + 1), "primary")}</div></div>`;
     } else {
@@ -1103,18 +1122,19 @@ function runTeam() {
     if (!S) return `<span class="big">¡Adentro! 🎉</span>Esperando al anfitrión…`;
     const me = teams.find(t => t.id === myTeam);
     switch (S.phase) {
-      case "lobby": return `<span class="big">¡Adentro! 🎉</span>El juego arranca en un ratito.`;
-      case "intro": return `<span class="big">Se viene la pregunta ${S.qi + 1}</span>${kindLabel(S.kind)} ${esc(S.label)}: ¡prepárense!`;
+      case "lobby": return `<span class="big">¡Adentro! 🎉</span>Mientras esperamos, así se juega:
+        ${(S.rules || []).map(r => `<div style="margin:12px 0 0;text-align:left;line-height:1.35"><b>${r.icon} ${esc(r.name)}</b><br><span style="font-size:.85em;color:var(--muted)">${r.how}</span></div>`).join("")}`;
+      case "intro": return `<span class="big">Se viene la pregunta ${S.qi + 1}</span><b>${kindLabel(S.kind)}</b>${S.label ? " · " + esc(S.label) : ""}<br>¡Prepárense!`;
       case "open": if (S.kind === "phrase") {
-          return `<span class="big">Pregunta ${S.qi + 1}</span>✍️ Completá la frase · vale <b>${fmt(S.ptsNow)}</b> pts
+          return `<span class="big">Pregunta ${S.qi + 1}</span>✍️ ${esc(KIND.phrase.label)}
             <div style="margin-top:10px;font-size:1.25em;font-style:italic;line-height:1.35">“${esc(S.prompt || "").replace(/\n/g, "<br>")}”</div>`;
         }
         if (S.kind === "number") {
           const mine = (S.locked || []).includes(myTeam);
-          return `<span class="big">Pregunta ${S.qi + 1}</span>${esc(S.prompt || "¡Adiviná el número!")}<br><span class="muted">🔢 Una sola respuesta por equipo: el más cercano gana <b>${fmt(S.numPts)}</b> pts</span>
+          return `<span class="big">Pregunta ${S.qi + 1}</span>${esc(S.prompt || "¡Adiviná el número!")}<br><span class="muted">🔢 Una sola respuesta por equipo</span>
             <div style="margin-top:8px">${mine ? `🔒 Mandaron: <b>${esc(myLock ?? "✓")}</b><br>` : ""}<span class="muted">${(S.locked || []).length}/${(S.teams || []).length} equipos ya respondieron</span></div>`;
         }
-        return `<span class="big">Pregunta ${S.qi + 1}: ¡a adivinar!</span>${S.kind === "song" ? "🎵 Escuchen y adivinen la canción" : "🎬 ¿Qué película o serie es?"} · vale <b>${fmt(S.ptsNow)}</b> pts
+        return `<span class="big">Pregunta ${S.qi + 1}: ¡a adivinar!</span>${S.kind === "song" ? "🎵 Escuchen y adivinen la canción" : "🎬 ¿Qué película o serie es?"}
         <div class="lv">${Array.from({length: S.levels || 5}, (_, i) => `<i class="${i < S.level ? "on" : ""}"></i>`).join("")}</div>`;
       case "done":
         if (S.kind === "number") {
@@ -1155,7 +1175,7 @@ function runTeam() {
         app.innerHTML = `<div class="tm"><div class="bar" id="tbar"></div><div class="status" id="tstatus"></div><div class="frame" id="tframe"></div>
           <div class="guess" id="tguess"><input id="g" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Escribí tu respuesta…" enterkeyhint="send">
           <button class="primary" data-act="send" id="tsend">Enviar</button></div>
-          <div class="fb" id="tfb"></div><div class="foot"><button data-act="switch">Cambiar de equipo</button></div></div>`;
+          <div class="fb" id="tfb"></div><div class="foot"><button data-act="switch">Cambiar de equipo</button><div class="muted" style="font-size:.75em;margin-top:4px">${APP_VERSION}</div></div></div>`;
         document.getElementById("g").value = draft;
       }
       updatePlay();
